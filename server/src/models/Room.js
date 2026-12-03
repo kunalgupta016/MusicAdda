@@ -65,13 +65,27 @@ const PlaybackStateSchema = new mongoose.Schema(
   { _id: false }
 );
 
+const PomodoroSchema = new mongoose.Schema(
+  {
+    mode: { type: String, enum: ["focus", "break"], default: "focus" },
+    durationSec: { type: Number, default: 1500 },
+    remainingSec: { type: Number, default: 1500 },
+    isRunning: { type: Boolean, default: false },
+    updatedAt: { type: Number, default: () => Date.now() },
+  },
+  { _id: false }
+);
+
 const RoomSchema = new mongoose.Schema({
   roomId: { type: String, required: true, unique: true, index: true },
   roomType: { type: String, enum: ["music", "study"], default: "music" },
+  isPublic: { type: Boolean, default: false },
+  roomName: { type: String, default: "" },
   hostClientIds: { type: [String], default: [] },
   queue: { type: [QueueItemSchema], default: [] },
   currentTrack: { type: QueueItemSchema, default: null },
   playbackState: { type: PlaybackStateSchema, default: () => ({}) },
+  pomodoro: { type: PomodoroSchema, default: () => ({}) },
   history: { type: [HistoryItemSchema], default: [] },
   messages: { type: [MessageSchema], default: [] },
   notes: { type: [NoteSchema], default: [] }, // study rooms only — shared PDFs

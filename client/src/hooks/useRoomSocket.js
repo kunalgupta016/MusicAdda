@@ -88,6 +88,10 @@ export function useRoomSocket(roomId, name) {
     return new Promise((resolve) => socket.emit("add-to-queue", { url }, resolve));
   }, []);
 
+  const addPlaylistToQueue = useCallback((playlistId) => {
+    return new Promise((resolve) => socket.emit("add-playlist", { playlistId }, resolve));
+  }, []);
+
   const removeFromQueue = useCallback((itemId) => {
     socket.emit("remove-from-queue", { itemId });
   }, []);
@@ -140,6 +144,22 @@ export function useRoomSocket(roomId, name) {
     socket.emit("reaction", { emoji });
   }, []);
 
+  const pomodoroStart = useCallback(() => {
+    socket.emit("pomodoro-start", {});
+  }, []);
+
+  const pomodoroPause = useCallback(() => {
+    socket.emit("pomodoro-pause", {});
+  }, []);
+
+  const pomodoroReset = useCallback(() => {
+    socket.emit("pomodoro-reset", {});
+  }, []);
+
+  const pomodoroSwitch = useCallback((mode, durationMin) => {
+    socket.emit("pomodoro-switch", { mode, durationMin });
+  }, []);
+
   const isHost = state?.hostClientIds?.includes(clientId) ?? false;
 
   return {
@@ -152,6 +172,7 @@ export function useRoomSocket(roomId, name) {
     unreadCount,
     actions: {
       addToQueue,
+      addPlaylistToQueue,
       removeFromQueue,
       voteForTrack,
       incrementRepeat,
@@ -165,6 +186,10 @@ export function useRoomSocket(roomId, name) {
       makeHost,
       sendMessage,
       sendReaction,
+      pomodoroStart,
+      pomodoroPause,
+      pomodoroReset,
+      pomodoroSwitch,
     },
   };
 }

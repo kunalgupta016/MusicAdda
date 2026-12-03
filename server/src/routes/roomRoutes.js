@@ -1,6 +1,6 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
-import { createRoom, roomExists } from "../utils/roomManager.js";
+import { createRoom, getPublicRooms, getRoom, roomExists } from "../utils/roomManager.js";
 import { validateRoomId } from "../utils/sanitize.js";
 
 const router = Router();
@@ -31,11 +31,23 @@ const checkRoomLimiter = rateLimit({
 
 router.post("/", createRoomLimiter, async (req, res) => {
   const roomType = req.body?.roomType === "study" ? "study" : "music";
-  const roomId = await createRoom(roomType);
+  const isPublic = Boolean(req.body?.isPublic);
+  const roomName = typeof req.body?.roomName === "string" ? req.body.roomName : "";
+  const roomId = await createRoom(roomType, { isPublic, roomName });
   if (!roomId) {
     return res.status(503).json({ error: "Server at room capacity. Try again later." });
   }
-  res.status(201).json({ roomId, roomType });
+  const room = getRoom(roomId);
+  res.status(201).json({
+    roomId,
+    roomType,
+    isPublic: room?.isPublic ?? isPublic,
+    roomName: room?.roomName ?? "",
+  });
+});
+
+router.get("/public", checkRoomLimiter, (_req, res) => {
+  res.json({ rooms: getPublicRooms() });
 });
 
 router.get("/:roomId", checkRoomLimiter, async (req, res) => {

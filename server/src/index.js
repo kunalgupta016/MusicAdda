@@ -9,12 +9,15 @@ import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import { createServer } from "http";
 import { Server } from "socket.io";
+import { createClient } from "redis";
+import { createAdapter } from "@socket.io/redis-adapter";
 import mongoose from "mongoose";
 
 import { validateEnv } from "./utils/envValidator.js";
 import { connectDb } from "./config/db.js";
 import roomRoutes from "./routes/roomRoutes.js";
 import notesRoutes from "./routes/notesRoutes.js";
+import youtubeRoutes from "./routes/youtubeRoutes.js";
 import { registerSocketHandlers } from "./sockets/index.js";
 import { createLogger } from "./utils/logger.js";
 
@@ -90,9 +93,20 @@ app.use(
 // ---------------------------------------------------------------------------
 // 7. Routes
 // ---------------------------------------------------------------------------
-app.get("/health", (_req, res) => res.json({ ok: true }));
+let redisStatus = "disabled";
+let redisClients = [];
+
+app.get("/health", (_req, res) =>
+  res.json({
+    ok: true,
+    uptimeSec: Math.floor(process.uptime()),
+    mongo: mongoose.connection.readyState === 1 ? "connected" : "memory-only",
+    redis: redisStatus,
+  })
+);
 app.use("/api/rooms", roomRoutes);
 app.use("/api/rooms", notesRoutes);
+app.use("/api/youtube", youtubeRoutes);
 
 // ---------------------------------------------------------------------------
 // 8. SECURITY: Global error handler — never leak stack traces
@@ -121,8 +135,27 @@ app.set("io", io);
 // ---------------------------------------------------------------------------
 // 10. Start
 // ---------------------------------------------------------------------------
+async function setupRedisAdapter() {
+  if (!process.env.REDIS_URL) return;
+  try {
+    const pubClient = createClient({ url: process.env.REDIS_URL });
+    const subClient = pubClient.duplicate();
+    pubClient.on("error", (err) => log.error("Redis pubClient error:", err.message));
+    subClient.on("error", (err) => log.error("Redis subClient error:", err.message));
+    await Promise.all([pubClient.connect(), subClient.connect()]);
+    io.adapter(createAdapter(pubClient, subClient));
+    redisClients = [pubClient, subClient];
+    redisStatus = "connected";
+    log.info("Socket.io Redis adapter connected");
+  } catch (err) {
+    redisStatus = "fallback-memory";
+    log.warn(`Redis connection failed (${err.message}) — falling back to in-memory Socket.io adapter`);
+  }
+}
+
 async function start() {
   await connectDb();
+  await setupRedisAdapter();
   httpServer.listen(PORT, () => {
     log.info(`Listening on http://localhost:${PORT}`);
   });
@@ -155,12 +188,15 @@ function gracefulShutdown(signal) {
   // Give pending MongoDB writes a moment to flush, then exit
   setTimeout(async () => {
     try {
+      for (const client of redisClients) {
+        if (client.isOpen) await client.quit();
+      }
       if (mongoose.connection.readyState === 1) {
         await mongoose.connection.close();
         log.info("MongoDB connection closed");
       }
     } catch (err) {
-      log.error("Error closing MongoDB:", err.message);
+      log.error("Error closing connections:", err.message);
     }
     process.exit(0);
   }, 2000);

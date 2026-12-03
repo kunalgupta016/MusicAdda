@@ -24,8 +24,18 @@ import {
   sendMessage,
   serializeRoom,
   getRoom,
+  addPlaylistToQueue,
+  startPomodoro,
+  pausePomodoro,
+  resetPomodoro,
+  switchPomodoro,
 } from "../utils/roomManager.js";
-import { extractYoutubeId, fetchYoutubeMeta } from "../utils/youtube.js";
+import {
+  extractYoutubeId,
+  extractPlaylistId,
+  fetchYoutubeMeta,
+  fetchPlaylistTracks,
+} from "../utils/youtube.js";
 import {
   validateRoomId,
   validateClientId,
@@ -139,6 +149,59 @@ export function registerRoomHandlers(io, socket) {
     } catch (err) {
       log.error("add-to-queue error:", err.message);
       ack?.({ ok: false, error: "Internal error" });
+    }
+  });
+
+  // -----------------------------------------------------------------------
+  // ADD PLAYLIST — batch-import up to 50 tracks in one atomic update
+  // -----------------------------------------------------------------------
+  socket.on("add-playlist", async (payload, ack) => {
+    try {
+      if (rateLimited(socket, "add-playlist", ack)) return;
+
+      const { roomId, clientId } = socket.data;
+      if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
+
+      const raw = typeof payload?.playlistId === "string"
+        ? payload.playlistId
+        : typeof payload?.url === "string"
+        ? payload.url
+        : "";
+      const playlistId = extractPlaylistId(raw);
+      if (!playlistId) {
+        return ack?.({ ok: false, error: "Invalid YouTube playlist link or ID" });
+      }
+
+      const tracks = await fetchPlaylistTracks(playlistId, 50);
+      if (tracks.length === 0) {
+        return ack?.({ ok: false, error: "No playable tracks found in that playlist" });
+      }
+
+      const room = getRoom(roomId);
+      const addedBy = room?.users.get(clientId)?.name ?? "Unknown";
+      const result = await addPlaylistToQueue(roomId, tracks, {
+        addedBy,
+        addedByClientId: clientId,
+      });
+
+      if (!result) return ack?.({ ok: false, error: "Room not found" });
+      if (result.addedCount === 0 && result.queueFull) {
+        return ack?.({ ok: false, error: "Queue is full (max 100 tracks)" });
+      }
+
+      ack?.({
+        ok: true,
+        addedCount: result.addedCount,
+        skippedDuplicates: result.skippedDuplicates,
+        queueFull: result.queueFull,
+        totalFound: tracks.length,
+      });
+      if (result.addedCount > 0) {
+        broadcastState(io, roomId);
+      }
+    } catch (err) {
+      log.error("add-playlist error:", err.message);
+      ack?.({ ok: false, error: "Failed to import playlist" });
     }
   });
 
@@ -410,6 +473,59 @@ export function registerRoomHandlers(io, socket) {
   });
 
   // -----------------------------------------------------------------------
+  // POMODORO TIMER — host only, study rooms only
+  // -----------------------------------------------------------------------
+  socket.on("pomodoro-start", (_payload, ack) => {
+    try {
+      if (rateLimited(socket, "pomodoro-start", ack)) return;
+      const { roomId, clientId } = socket.data;
+      if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
+      handlePomodoroResult(io, roomId, ack, startPomodoro(roomId, clientId));
+    } catch (err) {
+      log.error("pomodoro-start error:", err.message);
+      ack?.({ ok: false, error: "Internal error" });
+    }
+  });
+
+  socket.on("pomodoro-pause", (_payload, ack) => {
+    try {
+      if (rateLimited(socket, "pomodoro-pause", ack)) return;
+      const { roomId, clientId } = socket.data;
+      if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
+      handlePomodoroResult(io, roomId, ack, pausePomodoro(roomId, clientId));
+    } catch (err) {
+      log.error("pomodoro-pause error:", err.message);
+      ack?.({ ok: false, error: "Internal error" });
+    }
+  });
+
+  socket.on("pomodoro-reset", (_payload, ack) => {
+    try {
+      if (rateLimited(socket, "pomodoro-reset", ack)) return;
+      const { roomId, clientId } = socket.data;
+      if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
+      handlePomodoroResult(io, roomId, ack, resetPomodoro(roomId, clientId));
+    } catch (err) {
+      log.error("pomodoro-reset error:", err.message);
+      ack?.({ ok: false, error: "Internal error" });
+    }
+  });
+
+  socket.on("pomodoro-switch", (payload, ack) => {
+    try {
+      if (rateLimited(socket, "pomodoro-switch", ack)) return;
+      const { roomId, clientId } = socket.data;
+      if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
+      const mode = payload?.mode === "break" ? "break" : "focus";
+      const durationMin = typeof payload?.durationMin === "number" ? payload.durationMin : undefined;
+      handlePomodoroResult(io, roomId, ack, switchPomodoro(roomId, clientId, mode, durationMin));
+    } catch (err) {
+      log.error("pomodoro-switch error:", err.message);
+      ack?.({ ok: false, error: "Internal error" });
+    }
+  });
+
+  // -----------------------------------------------------------------------
   // DISCONNECT
   // -----------------------------------------------------------------------
   socket.on("disconnect", () => {
@@ -437,6 +553,20 @@ function handlePlayback(socket, io, ack, changes) {
 
   const updated = setPlayback(roomId, clientId, changes);
   if (!updated) return ack?.({ ok: false, error: "Only a host can control playback" });
+  ack?.({ ok: true });
+  broadcastState(io, roomId);
+}
+
+function handlePomodoroResult(io, roomId, ack, result) {
+  if (result === "NOT_STUDY_ROOM") {
+    return ack?.({ ok: false, error: "Pomodoro timer is only available in study rooms" });
+  }
+  if (result === "NOT_HOST") {
+    return ack?.({ ok: false, error: "Only a host can control the Pomodoro timer" });
+  }
+  if (!result) {
+    return ack?.({ ok: false, error: "Room not found" });
+  }
   ack?.({ ok: true });
   broadcastState(io, roomId);
 }
