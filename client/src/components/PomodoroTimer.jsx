@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { AMBIENT_SOUNDS, createAmbientPlayer } from "../lib/ambientAudio";
 
 function computeRemaining(pomodoro) {
   if (!pomodoro) return 1500;
@@ -56,6 +57,32 @@ export default function PomodoroTimer({
 }) {
   const [remaining, setRemaining] = useState(() => computeRemaining(pomodoro));
   const prevRemainingRef = useRef(remaining);
+  const ambientRef = useRef(null);
+
+  const [selectedSound, setSelectedSound] = useState(() => {
+    try {
+      return localStorage.getItem("musicadda_focus_sound") || "none";
+    } catch {
+      return "none";
+    }
+  });
+  const [volume, setVolume] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem("musicadda_focus_volume"));
+      return Number.isFinite(saved) && saved >= 0 && saved <= 1 ? saved : 0.35;
+    } catch {
+      return 0.35;
+    }
+  });
+  const [previewing, setPreviewing] = useState(false);
+
+  useEffect(() => {
+    ambientRef.current = createAmbientPlayer();
+    return () => {
+      ambientRef.current?.destroy();
+      ambientRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     const next = computeRemaining(pomodoro);
@@ -79,6 +106,39 @@ export default function PomodoroTimer({
   const mode = pomodoro?.mode === "break" ? "break" : "focus";
   const isRunning = Boolean(pomodoro?.isRunning);
   const isBreak = mode === "break";
+
+  const shouldPlayAmbient =
+    selectedSound !== "none" && ((isRunning && !isBreak && remaining > 0) || previewing);
+
+  useEffect(() => {
+    const player = ambientRef.current;
+    if (!player) return;
+    player.setVolume(volume);
+    if (shouldPlayAmbient) {
+      player.start(selectedSound);
+    } else {
+      player.stop();
+    }
+  }, [shouldPlayAmbient, selectedSound, volume]);
+
+  function handleSelectSound(soundId) {
+    setSelectedSound(soundId);
+    if (soundId === "none") setPreviewing(false);
+    try {
+      localStorage.setItem("musicadda_focus_sound", soundId);
+    } catch {
+      // Ignore storage errors
+    }
+  }
+
+  function handleVolumeChange(nextVol) {
+    setVolume(nextVol);
+    try {
+      localStorage.setItem("musicadda_focus_volume", String(nextVol));
+    } catch {
+      // Ignore storage errors
+    }
+  }
 
   return (
     <div className="board-frame-sm rounded-xl bg-tapri-paper p-4">
@@ -152,6 +212,63 @@ export default function PomodoroTimer({
           Synced with host
         </p>
       )}
+
+      {/* Focus Ambient Soundscape Selector (personal to each listener) */}
+      <div className="mt-4 border-t border-tapri-brown/15 pt-3">
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="font-heading text-xs font-semibold uppercase tracking-wide text-tapri-brown-light">
+            🎧 Focus Sound
+          </span>
+          {selectedSound !== "none" && (!isRunning || isBreak) && (
+            <button
+              type="button"
+              onClick={() => setPreviewing((p) => !p)}
+              className="rounded-full bg-tapri-cream px-2 py-0.5 text-[11px] font-semibold text-tapri-brown hover:bg-tapri-mustard/30"
+            >
+              {previewing ? "⏹ Stop Preview" : "▶ Preview"}
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {AMBIENT_SOUNDS.map((sound) => {
+            const active = selectedSound === sound.id;
+            return (
+              <button
+                key={sound.id}
+                type="button"
+                onClick={() => handleSelectSound(sound.id)}
+                className={`rounded-full px-2.5 py-1 text-xs font-semibold transition-colors ${
+                  active
+                    ? "bg-tapri-brown text-tapri-cream"
+                    : "bg-tapri-cream text-tapri-brown-light hover:bg-tapri-mustard/30 hover:text-tapri-brown"
+                }`}
+              >
+                {sound.icon} {sound.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {selectedSound !== "none" && (
+          <div className="mt-2.5 flex items-center gap-2">
+            <span className="text-xs text-tapri-brown-light">🔉</span>
+            <input
+              type="range"
+              min="0"
+              max="1"
+              step="0.05"
+              value={volume}
+              onChange={(e) => handleVolumeChange(Number(e.target.value))}
+              aria-label="Focus sound volume"
+              className="h-1.5 flex-1 cursor-pointer accent-tapri-terracotta"
+            />
+            <span className="w-8 text-right text-[11px] tabular-nums text-tapri-brown-light">
+              {Math.round(volume * 100)}%
+            </span>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
