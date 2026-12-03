@@ -37,8 +37,8 @@ const MAX_MESSAGES      = 200;
 const MAX_REPEAT        = 10;
 export const MAX_NOTES_PER_ROOM = 20;
 export const MAX_NOTE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB — keeps the free Atlas tier from filling up fast
-const ROOM_TTL_MS       = 3 * 1000;           // TEMP-TEST-VALUE
-const CLEANUP_INTERVAL  = 2 * 1000;             // TEMP-TEST-VALUE
+const ROOM_TTL_MS       = 30 * 60 * 1000;      // 30 min with 0 users
+const CLEANUP_INTERVAL  = 5 * 60 * 1000;       // check every 5 min
 const TRACK_ENDED_DEBOUNCE_MS = 3000;                // 3 s debounce
 
 // In-memory source of truth for active rooms. MongoDB is used only for
