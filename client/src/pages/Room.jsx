@@ -106,6 +106,17 @@ function RoomView({ roomId, name }) {
   const [reloadTick, setReloadTick] = useState(0);
   const [playerError, setPlayerError] = useState(null);
   const retriedTrackIdRef = useRef(null);
+  const applyingRemoteSyncRef = useRef(false);
+  const remoteSyncTimerRef = useRef(null);
+  const lastLocalActionAtRef = useRef(0);
+
+  const markRemoteSync = useCallback(() => {
+    applyingRemoteSyncRef.current = true;
+    if (remoteSyncTimerRef.current) clearTimeout(remoteSyncTimerRef.current);
+    remoteSyncTimerRef.current = setTimeout(() => {
+      applyingRemoteSyncRef.current = false;
+    }, 700);
+  }, []);
 
   const handlePlayerReady = useCallback((player) => {
     playerRef.current = player;
@@ -162,9 +173,12 @@ function RoomView({ roomId, name }) {
     setDuration(playerRef.current?.getDuration() || 0);
 
     if (!isHostRef.current) return;
+    if (applyingRemoteSyncRef.current) return;
     if (e.data === YT.PlayerState.PLAYING) {
+      lastLocalActionAtRef.current = Date.now();
       actions.play(playerRef.current.getCurrentTime());
     } else if (e.data === YT.PlayerState.PAUSED) {
+      lastLocalActionAtRef.current = Date.now();
       actions.pause(playerRef.current.getCurrentTime());
     } else if (e.data === YT.PlayerState.ENDED) {
       // If this track still has repeats left, restart it locally right away
@@ -207,21 +221,39 @@ function RoomView({ roomId, name }) {
     }
   }, [state?.currentTrack?.trackId, playerReady, reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Followers stay in sync with the host's playback state. The host is the
-  // source of truth for their own player, so they skip this entirely.
+  // Sync playback state across all listeners — including co-hosts and same-user
+  // tabs — while ignoring echoes of our own just-triggered local action.
   useEffect(() => {
-    if (isHost) return;
     const player = playerRef.current;
     if (!player || !state?.currentTrack || !player.seekTo) return;
+    if (Date.now() - lastLocalActionAtRef.current < 800) return;
 
     const { isPlaying, timestamp, updatedAt } = state.playbackState;
     const expected = isPlaying ? timestamp + (Date.now() - updatedAt) / 1000 : timestamp;
+    const current = player.getCurrentTime?.() ?? expected;
+    const drift = Math.abs(current - expected);
+    const ytState = player.getPlayerState?.();
+    const YT = window.YT;
 
-    player.seekTo(expected, true);
-    if (isPlaying) player.playVideo();
-    else player.pauseVideo();
+    markRemoteSync();
+
+    if (isPlaying) {
+      if (drift > 1.5) player.seekTo(expected, true);
+      if (!YT || (ytState !== YT.PlayerState.PLAYING && ytState !== YT.PlayerState.BUFFERING)) {
+        player.playVideo();
+      }
+    } else {
+      // Pause BEFORE seeking so YouTube's seekTo doesn't auto-resume playback
+      if (!YT || ytState !== YT.PlayerState.PAUSED) {
+        player.pauseVideo();
+      }
+      if (drift > 1.5) {
+        player.seekTo(expected, true);
+        player.pauseVideo();
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isHost, playerReady, state?.playbackState?.isPlaying, state?.playbackState?.timestamp, state?.playbackState?.updatedAt]);
+  }, [playerReady, state?.playbackState?.isPlaying, state?.playbackState?.timestamp, state?.playbackState?.updatedAt]);
 
   // Periodic drift correction for followers while a track is playing.
   useEffect(() => {
@@ -271,15 +303,21 @@ function RoomView({ roomId, name }) {
 
   // The host pressing Play is a real click, so it doubles as the gesture
   // that unlocks audio for this tab — play first so autoplay isn't blocked,
-  // then unmute.
+  // then unmute. Also emit immediately so other tabs/co-hosts sync right away.
   function handleHostPlay() {
     setPlayerError(null);
-    playerRef.current?.playVideo();
+    lastLocalActionAtRef.current = Date.now();
+    const player = playerRef.current;
+    player?.playVideo();
     if (muted) handleToggleMute();
+    actions.play(player?.getCurrentTime?.() ?? state?.playbackState?.timestamp ?? 0);
   }
 
   function handleHostPause() {
-    playerRef.current?.pauseVideo();
+    lastLocalActionAtRef.current = Date.now();
+    const player = playerRef.current;
+    player?.pauseVideo();
+    actions.pause(player?.getCurrentTime?.() ?? state?.playbackState?.timestamp ?? 0);
   }
 
   function handleSeekBy(deltaSeconds) {
