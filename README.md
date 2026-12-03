@@ -19,17 +19,22 @@ Create a room, share the link, paste a YouTube video — everyone in the room he
 | 🎉 **Floating reactions** | Drop a ❤️ 🔥 😂 👏 ☕ mid-song and watch it float up for everyone — like a live stream, zero setup. |
 | 🗳️ **Upvote the queue** | Anyone can upvote a queued track — the most-upvoted song plays next. Democratic, not host-gated. |
 | 🕘 **Session history** | Every track that's played is logged with a timestamp — **Replay** (host-only) jumps to it right now, **+ Queue** (anyone) adds it back to the end of the line. |
-| 📚 **Study rooms** | A second room type, chosen on the landing page. Everything above still works (synced video, chat, reactions) — plus anyone can share PDFs, which everyone reads at their own pace. PDFs are stored in the existing MongoDB Atlas cluster via GridFS, no separate storage service needed. |
+| 🔍 **In-app YouTube search & playlists** | Search YouTube directly inside the room (YouTube Data API v3 with `yt-search` fallback + 10-minute TTL cache) or paste a full playlist URL to batch-import up to 50 tracks in one atomic operation. |
+| 🌍 **Public room discovery** | Name your room and toggle **Public** vs. **Private** — active public rooms appear on the home page under **Live Public Tapris** with listener counts and now-playing titles. |
+| 🎧 **Audio-only / low-bandwidth mode** | Collapse the video player into a compact audio-only equalizer card while keeping playback synced and uninterrupted. |
+| 📚 **Study rooms & Pomodoro** | A dedicated room mode with GridFS PDF sharing, a **host-synced Pomodoro timer** (25m Focus / 5m Break), and personal **Web Audio API focus soundscapes** (🌲 Forest, 💧 Water, 🌧️ Rain, 🔥 Campfire, or None). |
+| 🛡️ **Production-ready & scalable** | `helmet` CSP headers, per-IP and sliding-window Socket.io rate limiting, optional **Redis Pub/Sub adapter** (`@socket.io/redis-adapter`) for horizontal scaling, `/health` diagnostics, 20 unit tests, and GitHub Actions CI. |
 
 ---
 
 ## 🛠️ Tech Stack
 
-- **Frontend:** React (Vite) + Tailwind CSS
-- **Backend:** Node.js + Express
-- **Real-time:** Socket.io
-- **Database:** MongoDB (Mongoose) — optional, for persistence across restarts
-- **Playback:** YouTube IFrame Player API
+- **Frontend:** React (Vite) + Tailwind CSS + Vercel Analytics
+- **Backend:** Node.js + Express + Helmet + Rate Limiting
+- **Real-time:** Socket.io (with optional `@socket.io/redis-adapter` for multi-instance scaling)
+- **Database:** MongoDB (Mongoose + GridFS) — optional, for persistence & Study Room PDFs
+- **Playback & Search:** YouTube IFrame Player API, YouTube Data API v3 (`yt-search` fallback), Web Audio API (procedural focus soundscapes)
+- **Testing & CI:** Node.js built-in test runner (`node:test`), `oxlint`, GitHub Actions
 
 The frontend and backend are fully decoupled — they only talk over HTTP and Socket.io — so they deploy independently (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 
@@ -53,31 +58,53 @@ npm run dev              # → http://localhost:5173
 
 Open `http://localhost:5173`, hit **Start a Room**, and paste a YouTube link. To see it sync live, open the room link in a **different browser or an incognito window** — identity now persists per-browser (see below), so a second regular tab in the same browser will join as the same person, not a separate listener.
 
-> `MONGODB_URI` is optional. Without it, rooms live entirely in memory and reset when the server restarts — everything else (sync, chat, reactions, voting) works exactly the same.
+> `MONGODB_URI`, `YOUTUBE_API_KEY`, and `REDIS_URL` are all optional. Without `MONGODB_URI`, rooms live in memory; without `YOUTUBE_API_KEY`, search/playlists fall back to `yt-search`; without `REDIS_URL`, Socket.io uses its default in-memory adapter.
+
+---
+
+## 🧪 Testing & CI
+
+```bash
+# Run server unit tests (20 tests covering roomManager & input sanitization)
+cd server
+npm test
+
+# Lint and build the client
+cd client
+npm run lint
+npm run build
+```
+
+Every push and pull request to `main` automatically runs these checks via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
 
 ---
 
 ## 📁 Project Structure
 
 ```
-groovesync/
+musicadda/
+├── .github/workflows/         GitHub Actions CI (server tests + client lint/build)
 ├── server/                    Express + Socket.io backend
-│   └── src/
-│       ├── config/db.js       MongoDB connection (optional)
-│       ├── models/Room.js     Mongoose schema (queue, history, chat, playback state)
-│       ├── routes/            REST: POST /api/rooms to create a room
-│       ├── sockets/           All real-time event handlers
-│       ├── utils/
-│       │   ├── roomManager.js In-memory room state — the real-time source of truth
-│       │   └── youtube.js     URL parsing + oEmbed metadata lookup
-│       └── index.js           Server entry point
+│   ├── src/
+│   │   ├── config/db.js       MongoDB connection (optional)
+│   │   ├── models/Room.js     Mongoose schema (queue, history, chat, playback, pomodoro)
+│   │   ├── routes/            REST: rooms, notes (GridFS PDFs), YouTube search/playlist
+│   │   ├── sockets/           All real-time event handlers + rate limiting
+│   │   ├── utils/
+│   │   │   ├── roomManager.js In-memory room state — the real-time source of truth
+│   │   │   ├── youtube.js     URL/playlist parsing, oEmbed, Data API v3 + yt-search
+│   │   │   ├── rateLimiter.js Sliding-window per-socket rate limiter
+│   │   │   ├── sanitize.js    Input & NoSQL operator sanitization
+│   │   │   └── envValidator.js Startup environment validation
+│   │   └── index.js           Server entry point (+ optional Redis adapter & /health)
+│   └── tests/                 Unit tests (node:test)
 │
 └── client/                    React (Vite) frontend
     └── src/
-        ├── pages/              Home, Room
-        ├── components/         Player, chat, queue, reactions, history, etc.
+        ├── pages/             Home, Room, NotFound
+        ├── components/        Player, chat, queue, reactions, history, Pomodoro, notes
         ├── hooks/useRoomSocket.js   Owns the socket connection + room state
-        └── lib/                 socket client, identity, YouTube URL parsing, time formatting
+        └── lib/               socket client, identity, YouTube parsing, ambientAudio
 ```
 
 ---
