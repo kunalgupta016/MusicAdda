@@ -17,6 +17,7 @@ import Room from "../models/Room.js";
 import { isDbConnected } from "../config/db.js";
 import { deleteFromGridFS } from "./gridfs.js";
 import { createLogger } from "./logger.js";
+import { sanitizeText } from "./sanitize.js";
 
 const log = createLogger("roomManager");
 
@@ -53,18 +54,32 @@ function freshPlaybackState() {
   return { isPlaying: false, timestamp: 0, updatedAt: Date.now() };
 }
 
-function newRoomState(roomId, roomType = "music") {
+function freshPomodoroState() {
+  return {
+    mode: "focus",
+    durationSec: 1500,
+    remainingSec: 1500,
+    isRunning: false,
+    updatedAt: Date.now(),
+  };
+}
+
+function newRoomState(roomId, roomType = "music", { isPublic = false, roomName = "" } = {}) {
   return {
     roomId,
     roomType,
+    isPublic: Boolean(isPublic),
+    roomName: typeof roomName === "string" ? (sanitizeText(roomName, 50) ?? "") : "",
     hostClientIds: new Set(),
     users: new Map(),               // clientId -> { name, socketId, connected }
     queue: [],
     currentTrack: null,
     playbackState: freshPlaybackState(),
+    pomodoro: roomType === "study" ? freshPomodoroState() : null,
     history: [],                    // most-recently-played first, capped at MAX_HISTORY
     messages: [],                   // chat log, capped at MAX_MESSAGES
     notes: [],                      // study rooms only — shared PDFs
+    createdAt: Date.now(),
     lastEmptyAt: null,              // timestamp when last user disconnected (for TTL)
     lastTrackEndedAt: 0,            // debounce guard for track-ended events
   };
@@ -72,20 +87,26 @@ function newRoomState(roomId, roomType = "music") {
 
 function persist(room) {
   if (!isDbConnected()) return;
+  const update = {
+    roomId: room.roomId,
+    roomType: room.roomType,
+    isPublic: room.isPublic,
+    roomName: room.roomName,
+    hostClientIds: Array.from(room.hostClientIds),
+    queue: room.queue,
+    currentTrack: room.currentTrack,
+    playbackState: room.playbackState,
+    history: room.history,
+    messages: room.messages,
+    notes: room.notes,
+    lastActiveAt: new Date(),
+  };
+  if (room.roomType === "study" && room.pomodoro) {
+    update.pomodoro = room.pomodoro;
+  }
   Room.findOneAndUpdate(
     { roomId: room.roomId },
-    {
-      roomId: room.roomId,
-      roomType: room.roomType,
-      hostClientIds: Array.from(room.hostClientIds),
-      queue: room.queue,
-      currentTrack: room.currentTrack,
-      playbackState: room.playbackState,
-      history: room.history,
-      messages: room.messages,
-      notes: room.notes,
-      lastActiveAt: new Date(),
-    },
+    update,
     { upsert: true }
   ).catch((err) => log.error(`persist failed for ${room.roomId}:`, err.message));
 }
@@ -148,7 +169,7 @@ if (_cleanupTimer.unref) _cleanupTimer.unref();
 // Public API
 // ---------------------------------------------------------------------------
 
-export async function createRoom(roomType = "music") {
+export async function createRoom(roomType = "music", options = {}) {
   // SECURITY: prevent resource exhaustion
   if (rooms.size >= MAX_ROOMS) {
     log.warn(`Room creation rejected — MAX_ROOMS (${MAX_ROOMS}) reached`);
@@ -158,10 +179,33 @@ export async function createRoom(roomType = "music") {
   let roomId = generateRoomId();
   while (rooms.has(roomId)) roomId = generateRoomId();
 
-  const room = newRoomState(roomId, roomType === "study" ? "study" : "music");
+  const type = roomType === "study" ? "study" : "music";
+  const room = newRoomState(roomId, type, {
+    isPublic: Boolean(options?.isPublic),
+    roomName: options?.roomName ?? "",
+  });
   rooms.set(roomId, room);
   persist(room);
   return roomId;
+}
+
+export function getPublicRooms() {
+  const now = Date.now();
+  const result = [];
+  for (const room of rooms.values()) {
+    if (!room.isPublic) continue;
+    const listenerCount = countConnectedUsers(room);
+    const recentlyCreated = now - (room.createdAt ?? 0) < 60_000;
+    if (listenerCount === 0 && !recentlyCreated) continue;
+    result.push({
+      roomId: room.roomId,
+      roomName: room.roomName || "",
+      roomType: room.roomType,
+      listenerCount,
+      currentTrackTitle: room.currentTrack?.title ?? null,
+    });
+  }
+  return result;
 }
 
 export async function roomExists(roomId) {
@@ -179,14 +223,21 @@ async function loadRoom(roomId) {
   if (isDbConnected()) {
     const doc = await Room.findOne({ roomId }).lean();
     if (doc) {
-      const room = newRoomState(roomId, doc.roomType);
+      const room = newRoomState(roomId, doc.roomType, {
+        isPublic: doc.isPublic ?? false,
+        roomName: doc.roomName ?? "",
+      });
       room.hostClientIds = new Set(doc.hostClientIds ?? []);
       room.queue = doc.queue ?? [];
       room.currentTrack = doc.currentTrack ?? null;
       room.playbackState = doc.playbackState ?? freshPlaybackState();
+      if (room.roomType === "study") {
+        room.pomodoro = doc.pomodoro ?? freshPomodoroState();
+      }
       room.history = doc.history ?? [];
       room.messages = doc.messages ?? [];
       room.notes = doc.notes ?? [];
+      room.createdAt = doc.createdAt ? new Date(doc.createdAt).getTime() : Date.now();
       rooms.set(roomId, room);
       return room;
     }
@@ -195,9 +246,11 @@ async function loadRoom(roomId) {
 }
 
 export function serializeRoom(room) {
-  return {
+  const payload = {
     roomId: room.roomId,
     roomType: room.roomType,
+    isPublic: room.isPublic,
+    roomName: room.roomName,
     hostClientIds: Array.from(room.hostClientIds),
     users: Array.from(room.users.entries())
       .filter(([, u]) => u.connected)
@@ -212,6 +265,10 @@ export function serializeRoom(room) {
     history: room.history,
     notes: room.notes,
   };
+  if (room.roomType === "study") {
+    payload.pomodoro = room.pomodoro ?? freshPomodoroState();
+  }
+  return payload;
 }
 
 export async function joinRoom(roomId, clientId, socketId, name) {
@@ -320,6 +377,65 @@ export async function addToQueue(roomId, { source = "youtube", trackId, title, t
 
   persist(room);
   return room;
+}
+
+/**
+ * Batch-adds tracks from a playlist into a room in a single operation,
+ * skipping duplicates already in currentTrack/queue and stopping at MAX_QUEUE_SIZE.
+ */
+export async function addPlaylistToQueue(roomId, tracks, { addedBy, addedByClientId = "" }) {
+  const room = await loadRoom(roomId);
+  if (!room) return null;
+
+  let addedCount = 0;
+  let skippedDuplicates = 0;
+  let queueFull = false;
+
+  for (const t of tracks) {
+    const trackId = t?.videoId;
+    if (!trackId) continue;
+
+    if (
+      (room.currentTrack?.source === "youtube" && room.currentTrack?.trackId === trackId) ||
+      room.queue.some((i) => i.source === "youtube" && i.trackId === trackId)
+    ) {
+      skippedDuplicates += 1;
+      continue;
+    }
+
+    if (room.currentTrack && room.queue.length >= MAX_QUEUE_SIZE) {
+      queueFull = true;
+      break;
+    }
+
+    const item = {
+      itemId: nanoid(10),
+      source: "youtube",
+      trackId,
+      title: t.title || "Untitled",
+      thumbnail: t.thumbnail || "",
+      addedBy,
+      addedByClientId,
+      addedAt: new Date(),
+      votes: [],
+      repeatCount: 1,
+    };
+
+    if (!room.currentTrack) {
+      room.currentTrack = item;
+      room.playbackState = freshPlaybackState();
+    } else {
+      room.queue.push(item);
+    }
+    addedCount += 1;
+  }
+
+  if (addedCount > 0) {
+    sortQueueByVotes(room);
+    persist(room);
+  }
+
+  return { room, addedCount, skippedDuplicates, queueFull };
 }
 
 // SECURITY: only hosts can change repeat count
@@ -529,4 +645,84 @@ export function setPlayback(roomId, clientId, { isPlaying, timestamp }) {
 export function isHost(roomId, clientId) {
   const room = rooms.get(roomId);
   return !!room && room.hostClientIds.has(clientId);
+}
+
+// ---------------------------------------------------------------------------
+// Pomodoro Timer (study rooms only, host only)
+// ---------------------------------------------------------------------------
+
+function getStudyRoomAsHost(roomId, clientId) {
+  const room = rooms.get(roomId);
+  if (!room) return { error: null };
+  if (room.roomType !== "study") return { error: "NOT_STUDY_ROOM" };
+  if (!room.hostClientIds.has(clientId)) return { error: "NOT_HOST" };
+  if (!room.pomodoro) room.pomodoro = freshPomodoroState();
+  return { room };
+}
+
+function computeRemainingSec(pomodoro, now = Date.now()) {
+  if (!pomodoro.isRunning) return pomodoro.remainingSec;
+  const elapsedSec = Math.max(0, Math.floor((now - pomodoro.updatedAt) / 1000));
+  return Math.max(0, pomodoro.remainingSec - elapsedSec);
+}
+
+export function startPomodoro(roomId, clientId) {
+  const { room, error } = getStudyRoomAsHost(roomId, clientId);
+  if (!room) return error;
+
+  if (!room.pomodoro.isRunning) {
+    if (room.pomodoro.remainingSec <= 0) {
+      room.pomodoro.remainingSec = room.pomodoro.durationSec;
+    }
+    room.pomodoro.isRunning = true;
+    room.pomodoro.updatedAt = Date.now();
+    persist(room);
+  }
+  return room;
+}
+
+export function pausePomodoro(roomId, clientId) {
+  const { room, error } = getStudyRoomAsHost(roomId, clientId);
+  if (!room) return error;
+
+  const now = Date.now();
+  room.pomodoro.remainingSec = computeRemainingSec(room.pomodoro, now);
+  room.pomodoro.isRunning = false;
+  room.pomodoro.updatedAt = now;
+  persist(room);
+  return room;
+}
+
+export function resetPomodoro(roomId, clientId) {
+  const { room, error } = getStudyRoomAsHost(roomId, clientId);
+  if (!room) return error;
+
+  room.pomodoro.remainingSec = room.pomodoro.durationSec;
+  room.pomodoro.isRunning = false;
+  room.pomodoro.updatedAt = Date.now();
+  persist(room);
+  return room;
+}
+
+export function switchPomodoro(roomId, clientId, mode, durationMin) {
+  const { room, error } = getStudyRoomAsHost(roomId, clientId);
+  if (!room) return error;
+
+  const nextMode = mode === "break" ? "break" : "focus";
+  const defaultMin = nextMode === "break" ? 5 : 25;
+  const mins =
+    typeof durationMin === "number" && Number.isFinite(durationMin) && durationMin > 0
+      ? Math.min(180, Math.max(1, durationMin))
+      : defaultMin;
+  const durationSec = Math.round(mins * 60);
+
+  room.pomodoro = {
+    mode: nextMode,
+    durationSec,
+    remainingSec: durationSec,
+    isRunning: false,
+    updatedAt: Date.now(),
+  };
+  persist(room);
+  return room;
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { useRoomSocket } from "../hooks/useRoomSocket";
 import { useWakeLock } from "../hooks/useWakeLock";
 import { useMediaSession } from "../hooks/useMediaSession";
@@ -15,6 +15,7 @@ import AddTrackForm from "../components/AddTrackForm";
 import ChatPanel from "../components/ChatPanel";
 import HistoryPanel from "../components/HistoryPanel";
 import NotesPanel from "../components/NotesPanel";
+import PomodoroTimer from "../components/PomodoroTimer";
 
 function NameGate({ onSubmit }) {
   const [name, setName] = useState(getSavedName());
@@ -85,6 +86,13 @@ function RoomView({ roomId, name }) {
   const [muted, setMuted] = useState(true);
   const loadedTrackIdRef = useRef(null);
   const [copied, setCopied] = useState(false);
+  const [audioOnly, setAudioOnly] = useState(() => {
+    try {
+      return localStorage.getItem("musicadda_audio_only") === "true";
+    } catch {
+      return false;
+    }
+  });
   // Tracks whether the YT iframe has actually finished initializing. On a
   // slow connection this can take a few seconds — long after the socket
   // state (with a currentTrack already playing) has arrived. Without this,
@@ -96,6 +104,7 @@ function RoomView({ roomId, name }) {
   // Bumped to force the "load track" effect to run again after a transient
   // playback error, even though trackId/playerReady haven't themselves changed.
   const [reloadTick, setReloadTick] = useState(0);
+  const [playerError, setPlayerError] = useState(null);
   const retriedTrackIdRef = useRef(null);
 
   const handlePlayerReady = useCallback((player) => {
@@ -114,6 +123,8 @@ function RoomView({ roomId, name }) {
     if (!track) return;
 
     if (e?.data === 101 || e?.data === 150) {
+      setPlayerError("This video's owner disabled embedding — skipping.");
+      setTimeout(() => setPlayerError(null), 5000);
       if (isHostRef.current) actions.nextSong();
       return;
     }
@@ -232,6 +243,18 @@ function RoomView({ roomId, name }) {
     setTimeout(() => setCopied(false), 1500);
   }
 
+  function handleToggleAudioOnly() {
+    setAudioOnly((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("musicadda_audio_only", String(next));
+      } catch {
+        // Ignore storage errors in private browsing
+      }
+      return next;
+    });
+  }
+
   // Mute is purely local — it only silences this listener's own player and
   // never touches playback state, so it doesn't sync and doesn't pause.
   function handleToggleMute() {
@@ -247,10 +270,12 @@ function RoomView({ roomId, name }) {
   }
 
   // The host pressing Play is a real click, so it doubles as the gesture
-  // that unlocks audio for this tab — no reason to make them click twice.
+  // that unlocks audio for this tab — play first so autoplay isn't blocked,
+  // then unmute.
   function handleHostPlay() {
-    if (muted) handleToggleMute();
+    setPlayerError(null);
     playerRef.current?.playVideo();
+    if (muted) handleToggleMute();
   }
 
   function handleHostPause() {
@@ -307,28 +332,69 @@ function RoomView({ roomId, name }) {
   return (
     <div className="min-h-screen px-4 py-6 sm:px-8">
       <header className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
-        <h1 className="font-heading text-2xl font-bold text-tapri-brown">
-          music<span className="text-tapri-terracotta">Adda</span> <span className="text-lg">☕</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link to="/" title="Back to Home" className="transition-opacity hover:opacity-80">
+            <h1 className="font-heading text-2xl font-bold text-tapri-brown">
+              music<span className="text-tapri-terracotta">Adda</span> <span className="text-lg">☕</span>
+            </h1>
+          </Link>
+          {state.roomName && (
+            <span className="rounded-full bg-tapri-paper px-3 py-0.5 font-heading text-sm font-semibold text-tapri-brown board-frame-sm">
+              {state.roomName}
+            </span>
+          )}
           {state.roomType === "study" && (
-            <span className="ml-2 rounded-full bg-tapri-mustard/30 px-2 py-0.5 align-middle text-xs font-semibold text-tapri-brown-light">
+            <span className="rounded-full bg-tapri-mustard/30 px-2.5 py-0.5 text-xs font-semibold text-tapri-brown-light">
               📚 Study Room
             </span>
           )}
-        </h1>
-        <button
-          onClick={handleCopyLink}
-          className="tapri-btn rounded-full bg-tapri-mustard px-4 py-1.5 font-heading text-sm font-semibold text-tapri-brown hover:bg-tapri-mustard-dark"
-        >
-          {copied ? "Link copied!" : `Room #${roomId} · Copy link`}
-        </button>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            to="/"
+            className="tapri-btn rounded-full bg-tapri-paper px-3.5 py-1.5 font-heading text-sm font-semibold text-tapri-brown hover:bg-tapri-mustard/30"
+          >
+            🏠 Home
+          </Link>
+          <button
+            type="button"
+            onClick={handleToggleAudioOnly}
+            aria-pressed={audioOnly}
+            className={`tapri-btn rounded-full px-3.5 py-1.5 font-heading text-sm font-semibold ${
+              audioOnly
+                ? "bg-tapri-terracotta text-tapri-cream hover:bg-tapri-terracotta-dark"
+                : "bg-tapri-paper text-tapri-brown hover:bg-tapri-mustard/30"
+            }`}
+          >
+            {audioOnly ? "📺 Show Video" : "🎧 Audio Only"}
+          </button>
+          <button
+            onClick={handleCopyLink}
+            className="tapri-btn rounded-full bg-tapri-mustard px-4 py-1.5 font-heading text-sm font-semibold text-tapri-brown hover:bg-tapri-mustard-dark"
+          >
+            {copied ? "Link copied!" : `Room #${roomId} · Copy link`}
+          </button>
+        </div>
       </header>
 
       <main className="mx-auto mt-6 grid max-w-6xl grid-cols-1 gap-6 lg:grid-cols-[2fr_1fr]">
         <section className="min-w-0 space-y-4">
           <div className="relative">
-            <YoutubePlayer onPlayerReady={handlePlayerReady} onStateChange={handleStateChange} onError={handlePlayerError} />
+            <YoutubePlayer
+              onPlayerReady={handlePlayerReady}
+              onStateChange={handleStateChange}
+              onError={handlePlayerError}
+              audioOnly={audioOnly}
+              trackTitle={state.currentTrack?.title ?? ""}
+              isPlaying={Boolean(state.playbackState?.isPlaying)}
+            />
             <ReactionOverlay />
           </div>
+          {playerError && (
+            <p className="rounded-lg bg-tapri-red/10 px-3 py-2 text-xs font-medium text-tapri-red">
+              {playerError}
+            </p>
+          )}
           <ReactionPicker onReact={actions.sendReaction} />
           <NowPlayingBar
             currentTrack={state.currentTrack}
@@ -352,7 +418,7 @@ function RoomView({ roomId, name }) {
             <h2 className="mb-2 font-heading text-sm font-semibold uppercase tracking-wide text-tapri-brown-light">
               Add to Queue
             </h2>
-            <AddTrackForm onAdd={actions.addToQueue} />
+            <AddTrackForm onAdd={actions.addToQueue} onAddPlaylist={actions.addPlaylistToQueue} />
           </div>
 
           {state.roomType === "study" && (
@@ -379,6 +445,22 @@ function RoomView({ roomId, name }) {
         </section>
 
         <aside className="min-w-0 space-y-6">
+          {state.roomType === "study" && (
+            <div>
+              <h2 className="mb-2 font-heading text-sm font-semibold uppercase tracking-wide text-tapri-brown-light">
+                ⏱️ Study Pomodoro
+              </h2>
+              <PomodoroTimer
+                pomodoro={state.pomodoro}
+                isHost={isHost}
+                onStart={actions.pomodoroStart}
+                onPause={actions.pomodoroPause}
+                onReset={actions.pomodoroReset}
+                onSwitch={actions.pomodoroSwitch}
+              />
+            </div>
+          )}
+
           <div>
             <h2 className="mb-2 font-heading text-sm font-semibold uppercase tracking-wide text-tapri-brown-light">
               In the Adda ({state.users.length})

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Seo from "../components/Seo";
 import { getSiteUrl } from "../lib/site";
@@ -9,9 +9,34 @@ export default function Home() {
   const navigate = useNavigate();
   const siteUrl = getSiteUrl();
   const [mode, setMode] = useState("music"); // "music" | "study"
+  const [roomName, setRoomName] = useState("");
+  const [isPublic, setIsPublic] = useState(false);
   const [joinCode, setJoinCode] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState(null);
+
+  const [publicRooms, setPublicRooms] = useState([]);
+  const [loadingPublic, setLoadingPublic] = useState(true);
+  const [publicError, setPublicError] = useState(null);
+
+  const fetchPublicRooms = useCallback(async () => {
+    setLoadingPublic(true);
+    setPublicError(null);
+    try {
+      const res = await fetch(`${SERVER_URL}/api/rooms/public`);
+      if (!res.ok) throw new Error("Failed to load public tapris");
+      const data = await res.json();
+      setPublicRooms(Array.isArray(data?.rooms) ? data.rooms : []);
+    } catch (err) {
+      setPublicError(err.message);
+    } finally {
+      setLoadingPublic(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchPublicRooms();
+  }, [fetchPublicRooms]);
 
   async function handleCreateRoom() {
     setCreating(true);
@@ -20,7 +45,11 @@ export default function Home() {
       const res = await fetch(`${SERVER_URL}/api/rooms`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ roomType: mode }),
+        body: JSON.stringify({
+          roomType: mode,
+          isPublic,
+          roomName: roomName.trim(),
+        }),
       });
       if (!res.ok) throw new Error("Failed to create room");
       const { roomId } = await res.json();
@@ -40,7 +69,7 @@ export default function Home() {
   const isStudy = mode === "study";
 
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center px-4 text-center">
+    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-10 text-center">
       <Seo
         title="musicAdda | Listen to YouTube together in sync"
         description="Create a musicAdda room to listen to YouTube together in sync, or a study room to watch lecture videos and share notes together."
@@ -112,10 +141,51 @@ export default function Home() {
             : "Pull up a chair, share the link, and listen together — perfectly in sync, no login needed."}
         </p>
 
+        <div className="mt-4 space-y-3 text-left">
+          <input
+            type="text"
+            value={roomName}
+            onChange={(e) => setRoomName(e.target.value)}
+            maxLength={50}
+            placeholder={isStudy ? "Room name (e.g. DSA Study Group)" : "Room name (e.g. Late Night Lo-Fi)"}
+            className="board-frame-sm w-full rounded-lg bg-tapri-cream px-3 py-2 text-center text-sm text-tapri-brown placeholder-tapri-brown-light/60 focus:outline-none"
+          />
+
+          <div className="flex items-center justify-between gap-2 rounded-lg bg-tapri-cream/70 px-3 py-2">
+            <span className="font-heading text-xs font-semibold text-tapri-brown">
+              Visibility
+            </span>
+            <div className="flex gap-1.5">
+              <button
+                type="button"
+                onClick={() => setIsPublic(false)}
+                className={`rounded-md px-2.5 py-1 font-heading text-xs font-semibold transition ${
+                  !isPublic
+                    ? "bg-tapri-brown text-tapri-cream"
+                    : "bg-tapri-paper text-tapri-brown-light hover:bg-tapri-mustard/30"
+                }`}
+              >
+                🔒 Private
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsPublic(true)}
+                className={`rounded-md px-2.5 py-1 font-heading text-xs font-semibold transition ${
+                  isPublic
+                    ? "bg-tapri-green text-tapri-cream"
+                    : "bg-tapri-paper text-tapri-brown-light hover:bg-tapri-mustard/30"
+                }`}
+              >
+                🌐 Public
+              </button>
+            </div>
+          </div>
+        </div>
+
         <button
           onClick={handleCreateRoom}
           disabled={creating}
-          className="tapri-btn mt-6 w-full rounded-xl bg-tapri-terracotta px-8 py-3 font-heading text-lg font-semibold text-tapri-cream hover:bg-tapri-terracotta-dark disabled:opacity-60"
+          className="tapri-btn mt-5 w-full rounded-xl bg-tapri-terracotta px-8 py-3 font-heading text-lg font-semibold text-tapri-cream hover:bg-tapri-terracotta-dark disabled:opacity-60"
         >
           {creating ? "Setting up your adda…" : isStudy ? "Start a Study Room" : "Start a Room"}
         </button>
@@ -144,6 +214,79 @@ export default function Home() {
 
         {error && <p className="mt-4 text-sm text-tapri-red">{error}</p>}
       </div>
+
+      <section className="mt-8 w-full max-w-md text-left">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="font-heading text-lg font-bold text-tapri-brown">
+            Live Public Tapris ☕
+          </h2>
+          <button
+            type="button"
+            onClick={fetchPublicRooms}
+            disabled={loadingPublic}
+            className="tapri-btn rounded-lg bg-tapri-paper px-3 py-1 font-heading text-xs font-semibold text-tapri-brown hover:bg-tapri-mustard/40 disabled:opacity-60"
+          >
+            {loadingPublic ? "Refreshing…" : "Refresh"}
+          </button>
+        </div>
+
+        {publicError ? (
+          <div className="board-frame-sm rounded-xl bg-tapri-paper px-4 py-4 text-center text-sm text-tapri-red">
+            {publicError}
+          </div>
+        ) : loadingPublic && publicRooms.length === 0 ? (
+          <div className="board-frame-sm rounded-xl bg-tapri-paper px-4 py-5 text-center font-chalk text-sm text-tapri-brown-light">
+            Scanning for live tapris…
+          </div>
+        ) : publicRooms.length === 0 ? (
+          <div className="board-frame-sm rounded-xl bg-tapri-paper px-4 py-5 text-center font-chalk text-sm text-tapri-brown-light">
+            No public tapris open right now — start one above!
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {publicRooms.map((room) => (
+              <button
+                key={room.roomId}
+                type="button"
+                onClick={() => navigate(`/room/${room.roomId}`)}
+                className="board-frame-sm tapri-btn block w-full rounded-xl bg-tapri-paper p-4 text-left hover:bg-tapri-mustard/20"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="truncate font-heading text-base font-bold text-tapri-brown">
+                      {room.roomName || room.roomId}
+                    </p>
+                    {room.roomName && (
+                      <p className="font-chalk text-xs text-tapri-brown-light">
+                        #{room.roomId}
+                      </p>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <span
+                      className={`rounded-full px-2 py-0.5 font-heading text-xs font-semibold ${
+                        room.roomType === "study"
+                          ? "bg-tapri-mustard/40 text-tapri-brown"
+                          : "bg-tapri-terracotta/15 text-tapri-terracotta-dark"
+                      }`}
+                    >
+                      {room.roomType === "study" ? "📚 Study" : "🎵 Music"}
+                    </span>
+                    <span className="rounded-full bg-tapri-cream px-2 py-0.5 font-heading text-xs font-semibold text-tapri-brown">
+                      👥 {room.listenerCount}
+                    </span>
+                  </div>
+                </div>
+                {room.currentTrackTitle && (
+                  <p className="mt-2 truncate text-xs text-tapri-brown-light">
+                    ▶ {room.currentTrackTitle}
+                  </p>
+                )}
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
 
       <p className="mt-6 font-chalk text-sm text-tapri-brown-light">
         no login, no hassle — just a name and good vibes ☕
