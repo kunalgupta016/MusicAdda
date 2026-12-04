@@ -72,7 +72,7 @@ export default function Home() {
     <main className="flex min-h-screen flex-col items-center justify-center px-4 py-10 text-center">
       <Seo
         title="musicAdda | Listen to YouTube together in sync"
-        description="Create a musicAdda room to listen to YouTube together in sync, or a study room to watch lecture videos and share notes together."
+        description="Create a musicAdda room to listen to YouTube in sync, build a shared music queue, or study together with lecture videos, PDF notes, chat, and a Pomodoro timer."
         schema={{
           "@context": "https://schema.org",
           "@graph": [
@@ -86,7 +86,7 @@ export default function Home() {
               "@type": "WebSite",
               name: "musicAdda",
               url: `${siteUrl}/`,
-              description: "Listen to YouTube together in sync, or study together with shared videos and notes.",
+              description: "Listen to YouTube together in sync, build a shared music queue, or study with lecture videos, PDF notes, chat, and a Pomodoro timer.",
             },
           ],
         }}
@@ -291,6 +291,62 @@ export default function Home() {
       <p className="mt-6 font-chalk text-sm text-tapri-brown-light">
         no login, no hassle — just a name and good vibes ☕
       </p>
+
+      <section
+        aria-labelledby="about-musicadda"
+        className="board-frame mt-8 w-full max-w-3xl rounded-2xl bg-tapri-paper p-6 text-left sm:p-8"
+      >
+        <h2
+          id="about-musicadda"
+          className="font-heading text-2xl font-bold text-tapri-brown"
+        >
+          What is musicAdda?
+        </h2>
+        <p className="mt-3 text-sm leading-6 text-tapri-brown-light sm:text-base">
+          musicAdda is a free-to-join online space where friends can listen to
+          YouTube music together in sync. Create a shared listening room, add
+          songs to its queue, and chat while you listen. For group study, switch
+          to a study room to watch lecture videos and share PDF notes.
+        </p>
+
+        <h3 className="mt-6 font-heading text-lg font-bold text-tapri-brown">
+          How to create a room
+        </h3>
+        <ol className="mt-2 list-inside list-decimal space-y-2 text-sm leading-6 text-tapri-brown-light sm:text-base">
+          <li>
+            Choose Music or Study, enter an optional room name, and select
+            whether the room is private or public.
+          </li>
+          <li>
+            Select <strong className="text-tapri-brown">Start a Room</strong> or{" "}
+            <strong className="text-tapri-brown">Start a Study Room</strong>.
+            In the room, search for YouTube videos or add a video or playlist
+            link to the queue.
+          </li>
+          <li>
+            Share the room link or code with friends so they can join. To join
+            an existing room, enter its code above.
+          </li>
+        </ol>
+
+        <h3 className="mt-6 font-heading text-lg font-bold text-tapri-brown">
+          Listen and study together
+        </h3>
+        <ul className="mt-2 list-inside list-disc space-y-2 text-sm leading-6 text-tapri-brown-light sm:text-base">
+          <li>
+            Music rooms keep YouTube playback in sync and let everyone add
+            songs, vote on the queue, chat, and send reactions.
+          </li>
+          <li>
+            Study rooms include shared PDF notes and a synchronized Pomodoro
+            focus and break timer.
+          </li>
+          <li>
+            Make a room public for others to discover, or keep it private and
+            invite people with its link or code. No account is needed to join.
+          </li>
+        </ul>
+      </section>
     </main>
   );
 }
