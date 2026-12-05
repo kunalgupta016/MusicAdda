@@ -328,8 +328,23 @@ export function registerRoomHandlers(io, socket) {
   });
 
   // -----------------------------------------------------------------------
-  // CHAT MESSAGE
+  // CLOCK SYNC PING — NTP-style RTT/2 clock offset estimation
   // -----------------------------------------------------------------------
+  socket.on("ping-sync", (_payload, ack) => {
+    ack?.({ serverTime: Date.now() });
+  });
+
+  // -----------------------------------------------------------------------
+  // CHAT MESSAGE (text or WhatsApp-style sticker)
+  // -----------------------------------------------------------------------
+  const VALID_STICKER_IDS = new Set([
+    "chai", "vibe", "headphones", "study", "dance", "clap",
+    "sleepy", "rocket", "heart", "sparkle", "music", "chill",
+  ]);
+  const STICKER_DATA_URL_RE =
+    /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
+  const MAX_STICKER_DATA_URL_LEN = 32_000;
+
   socket.on("chat-message", (payload, ack) => {
     try {
       if (rateLimited(socket, "chat-message", ack)) return;
@@ -337,11 +352,47 @@ export function registerRoomHandlers(io, socket) {
       const { roomId, clientId } = socket.data;
       if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
 
+      const room = getRoom(roomId);
+      const name = room?.users.get(clientId)?.name ?? "Unknown";
+
+      if (payload?.type === "sticker") {
+        const stickerId = typeof payload?.stickerId === "string" ? payload.stickerId.trim() : "";
+        if (!VALID_STICKER_IDS.has(stickerId)) {
+          return ack?.({ ok: false, error: "Invalid sticker" });
+        }
+        const message = sendMessage(roomId, clientId, name, `[sticker:${stickerId}]`, {
+          type: "sticker",
+          stickerId,
+        });
+        if (!message) return ack?.({ ok: false, error: "Room not found" });
+        ack?.({ ok: true });
+        io.to(roomId).emit("chat-message", message);
+        return;
+      }
+
+      if (payload?.type === "image-sticker") {
+        const dataUrl =
+          typeof payload?.stickerDataUrl === "string" ? payload.stickerDataUrl.trim() : "";
+        if (
+          !dataUrl ||
+          dataUrl.length > MAX_STICKER_DATA_URL_LEN ||
+          !STICKER_DATA_URL_RE.test(dataUrl)
+        ) {
+          return ack?.({ ok: false, error: "Sticker image is invalid or too large" });
+        }
+        const message = sendMessage(roomId, clientId, name, "[sticker]", {
+          type: "image-sticker",
+          stickerDataUrl: dataUrl,
+        });
+        if (!message) return ack?.({ ok: false, error: "Room not found" });
+        ack?.({ ok: true });
+        io.to(roomId).emit("chat-message", message);
+        return;
+      }
+
       const trimmed = validateText(payload?.text);
       if (!trimmed) return ack?.({ ok: false, error: "Message is empty or invalid" });
 
-      const room = getRoom(roomId);
-      const name = room?.users.get(clientId)?.name ?? "Unknown";
       const message = sendMessage(roomId, clientId, name, trimmed);
       if (!message) return ack?.({ ok: false, error: "Room not found" });
 

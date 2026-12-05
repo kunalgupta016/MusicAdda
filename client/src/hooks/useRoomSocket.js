@@ -15,6 +15,7 @@ export function useRoomSocket(roomId, name) {
   const [error, setError] = useState(null);
   const [chatMessages, setChatMessages] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [clockOffsetMs, setClockOffsetMs] = useState(0);
 
   useEffect(() => {
     if (!roomId || !name) return;
@@ -23,19 +24,37 @@ export function useRoomSocket(roomId, name) {
     requestNotificationPermission();
     if (!socket.connected) socket.connect();
 
+    function measureClockOffset() {
+      const t0 = Date.now();
+      socket.emit("ping-sync", {}, (res) => {
+        if (cancelled || !res?.serverTime) return;
+        const t1 = Date.now();
+        const rtt = t1 - t0;
+        setClockOffsetMs(res.serverTime + rtt / 2 - t1);
+      });
+    }
+
     function join() {
       socket.emit("join-room", { roomId, clientId, name }, (res) => {
         if (cancelled) return;
         if (res?.ok) {
+          if (res.state?.serverTime) {
+            setClockOffsetMs(res.state.serverTime - Date.now());
+          }
           setState(res.state);
           setChatMessages(res.chatHistory ?? []);
           setStatus("joined");
+          measureClockOffset();
         } else {
           setError(res?.error || "Failed to join room");
           setStatus("error");
         }
       });
     }
+
+    const pingInterval = setInterval(() => {
+      if (socket.connected) measureClockOffset();
+    }, 30_000);
 
     function onSyncState(nextState) {
       if (!cancelled) setState(nextState);
@@ -62,6 +81,7 @@ export function useRoomSocket(roomId, name) {
 
     return () => {
       cancelled = true;
+      clearInterval(pingInterval);
       socket.off("connect", join);
       socket.off("sync-state", onSyncState);
       socket.off("chat-message", onChatMessage);
@@ -140,6 +160,18 @@ export function useRoomSocket(roomId, name) {
     return new Promise((resolve) => socket.emit("chat-message", { text }, resolve));
   }, []);
 
+  const sendSticker = useCallback((stickerId) => {
+    return new Promise((resolve) =>
+      socket.emit("chat-message", { type: "sticker", stickerId }, resolve)
+    );
+  }, []);
+
+  const sendPastedSticker = useCallback((stickerDataUrl) => {
+    return new Promise((resolve) =>
+      socket.emit("chat-message", { type: "image-sticker", stickerDataUrl }, resolve)
+    );
+  }, []);
+
   const sendReaction = useCallback((emoji) => {
     socket.emit("reaction", { emoji });
   }, []);
@@ -170,6 +202,7 @@ export function useRoomSocket(roomId, name) {
     isHost,
     chatMessages,
     unreadCount,
+    clockOffsetMs,
     actions: {
       addToQueue,
       addPlaylistToQueue,
@@ -185,6 +218,8 @@ export function useRoomSocket(roomId, name) {
       seek,
       makeHost,
       sendMessage,
+      sendSticker,
+      sendPastedSticker,
       sendReaction,
       pomodoroStart,
       pomodoroPause,

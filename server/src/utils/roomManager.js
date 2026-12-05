@@ -37,8 +37,8 @@ const MAX_MESSAGES      = 200;
 const MAX_REPEAT        = 10;
 export const MAX_NOTES_PER_ROOM = 20;
 export const MAX_NOTE_SIZE_BYTES = 10 * 1024 * 1024; // 10 MB — keeps the free Atlas tier from filling up fast
-const ROOM_TTL_MS       = 30 * 60 * 1000;      // 30 min with 0 users
-const CLEANUP_INTERVAL  = 5 * 60 * 1000;       // check every 5 min
+const ROOM_TTL_MS       = 2 * 60 * 1000;       // 2 min with 0 users
+const CLEANUP_INTERVAL  = 30 * 1000;           // check every 30 s
 const TRACK_ENDED_DEBOUNCE_MS = 3000;                // 3 s debounce
 
 // In-memory source of truth for active rooms. MongoDB is used only for
@@ -144,7 +144,7 @@ async function deleteRoomFromDb(roomId, notes) {
   }
 }
 
-function cleanupStaleRooms() {
+async function cleanupStaleRooms() {
   const now = Date.now();
   for (const [roomId, room] of rooms) {
     if (countConnectedUsers(room) === 0) {
@@ -157,6 +157,25 @@ function cleanupStaleRooms() {
       }
     } else {
       room.lastEmptyAt = null; // reset — someone is still connected
+    }
+  }
+
+  // Also sweep stale rooms persisted in MongoDB (e.g. from before a server restart)
+  if (isDbConnected()) {
+    try {
+      const cutoff = new Date(now - ROOM_TTL_MS);
+      const staleDocs = await Room.find({ lastActiveAt: { $lt: cutoff } })
+        .select("roomId notes")
+        .lean();
+      for (const doc of staleDocs) {
+        const active = rooms.get(doc.roomId);
+        if (active && countConnectedUsers(active) > 0) continue;
+        rooms.delete(doc.roomId);
+        await deleteRoomFromDb(doc.roomId, doc.notes ?? []);
+        log.info(`Swept expired DB room ${doc.roomId}`);
+      }
+    } catch (err) {
+      log.error("DB stale room sweep failed:", err.message);
     }
   }
 }
@@ -208,11 +227,21 @@ export function getPublicRooms() {
   return result;
 }
 
+function isDocExpired(doc) {
+  const lastActive = doc?.lastActiveAt ? new Date(doc.lastActiveAt).getTime() : 0;
+  return lastActive > 0 && Date.now() - lastActive > ROOM_TTL_MS;
+}
+
 export async function roomExists(roomId) {
   if (rooms.has(roomId)) return true;
   if (isDbConnected()) {
-    const doc = await Room.findOne({ roomId }).lean();
-    return !!doc;
+    const doc = await Room.findOne({ roomId }).select("roomId lastActiveAt notes").lean();
+    if (!doc) return false;
+    if (isDocExpired(doc)) {
+      await deleteRoomFromDb(roomId, doc.notes ?? []);
+      return false;
+    }
+    return true;
   }
   return false;
 }
@@ -223,6 +252,10 @@ async function loadRoom(roomId) {
   if (isDbConnected()) {
     const doc = await Room.findOne({ roomId }).lean();
     if (doc) {
+      if (isDocExpired(doc)) {
+        await deleteRoomFromDb(roomId, doc.notes ?? []);
+        return null;
+      }
       const room = newRoomState(roomId, doc.roomType, {
         isPublic: doc.isPublic ?? false,
         roomName: doc.roomName ?? "",
@@ -264,6 +297,7 @@ export function serializeRoom(room) {
     playbackState: room.playbackState,
     history: room.history,
     notes: room.notes,
+    serverTime: Date.now(),
   };
   if (room.roomType === "study") {
     payload.pomodoro = room.pomodoro ?? freshPomodoroState();
@@ -614,11 +648,27 @@ export function findNote(roomId, noteId) {
   return room?.notes.find((n) => n.noteId === noteId) ?? null;
 }
 
-export function sendMessage(roomId, clientId, name, text) {
+export function sendMessage(roomId, clientId, name, text, extra = {}) {
   const room = rooms.get(roomId);
   if (!room) return null;
 
-  const message = { id: nanoid(10), clientId, name, text, sentAt: Date.now() };
+  const type =
+    extra?.type === "sticker" || extra?.type === "image-sticker" ? extra.type : "text";
+  const stickerId = type === "sticker" && typeof extra?.stickerId === "string" ? extra.stickerId : "";
+  const stickerDataUrl =
+    type === "image-sticker" && typeof extra?.stickerDataUrl === "string"
+      ? extra.stickerDataUrl
+      : "";
+  const message = {
+    id: nanoid(10),
+    clientId,
+    name,
+    type,
+    stickerId,
+    stickerDataUrl,
+    text,
+    sentAt: Date.now(),
+  };
   room.messages.push(message);
   if (room.messages.length > MAX_MESSAGES) room.messages.shift();
 

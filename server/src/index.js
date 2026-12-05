@@ -123,8 +123,8 @@ app.use((err, _req, res, _next) => {
 const httpServer = createServer(app);
 const io = new Server(httpServer, {
   cors: { origin: CLIENT_ORIGIN, methods: ["GET", "POST"] },
-  // SECURITY: limit max payload size per socket message (10 KB)
-  maxHttpBufferSize: 1e4,
+  // SECURITY: limit max payload size per socket message (64 KB — allows compressed pasted stickers)
+  maxHttpBufferSize: 64e3,
 });
 
 registerSocketHandlers(io);
