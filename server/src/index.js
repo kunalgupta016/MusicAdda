@@ -18,6 +18,7 @@ import { connectDb } from "./config/db.js";
 import roomRoutes from "./routes/roomRoutes.js";
 import notesRoutes from "./routes/notesRoutes.js";
 import youtubeRoutes from "./routes/youtubeRoutes.js";
+import giphyRoutes from "./routes/giphyRoutes.js";
 import { registerSocketHandlers } from "./sockets/index.js";
 import { createLogger } from "./utils/logger.js";
 
@@ -47,7 +48,7 @@ app.use(
         scriptSrc: ["'self'", "'unsafe-inline'"],    // YouTube iframe API needs inline
         styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
         fontSrc: ["'self'", "https://fonts.gstatic.com"],
-        imgSrc: ["'self'", "data:", "https://img.youtube.com", "https://i.ytimg.com", "https://*.ytimg.com"],
+        imgSrc: ["'self'", "data:", "https://img.youtube.com", "https://i.ytimg.com", "https://*.ytimg.com", "https://*.giphy.com"],
         frameSrc: ["https://www.youtube.com", "https://youtube.com"],
         connectSrc: ["'self'", CLIENT_ORIGIN, "wss:", "ws:"],
         mediaSrc: ["'self'"],
@@ -107,6 +108,7 @@ app.get("/health", (_req, res) =>
 app.use("/api/rooms", roomRoutes);
 app.use("/api/rooms", notesRoutes);
 app.use("/api/youtube", youtubeRoutes);
+app.use("/api/giphy", giphyRoutes);
 
 // ---------------------------------------------------------------------------
 // 8. SECURITY: Global error handler — never leak stack traces

@@ -653,12 +653,15 @@ export function sendMessage(roomId, clientId, name, text, extra = {}) {
   if (!room) return null;
 
   const type =
-    extra?.type === "sticker" || extra?.type === "image-sticker" ? extra.type : "text";
+    extra?.type === "sticker" || extra?.type === "image-sticker" || extra?.type === "gif"
+      ? extra.type
+      : "text";
   const stickerId = type === "sticker" && typeof extra?.stickerId === "string" ? extra.stickerId : "";
   const stickerDataUrl =
     type === "image-sticker" && typeof extra?.stickerDataUrl === "string"
       ? extra.stickerDataUrl
       : "";
+  const gifUrl = type === "gif" && typeof extra?.gifUrl === "string" ? extra.gifUrl : "";
   const message = {
     id: nanoid(10),
     clientId,
@@ -666,6 +669,7 @@ export function sendMessage(roomId, clientId, name, text, extra = {}) {
     type,
     stickerId,
     stickerDataUrl,
+    gifUrl,
     text,
     sentAt: Date.now(),
   };

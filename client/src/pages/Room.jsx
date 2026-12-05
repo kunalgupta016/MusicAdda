@@ -571,6 +571,7 @@ function RoomView({ roomId, name }) {
               onSend={actions.sendMessage}
               onSendSticker={actions.sendSticker}
               onSendPastedSticker={actions.sendPastedSticker}
+              onSendGif={actions.sendGif}
             />
           </div>
 

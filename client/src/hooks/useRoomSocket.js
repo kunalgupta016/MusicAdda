@@ -172,6 +172,12 @@ export function useRoomSocket(roomId, name) {
     );
   }, []);
 
+  const sendGif = useCallback((gifUrl, title) => {
+    return new Promise((resolve) =>
+      socket.emit("chat-message", { type: "gif", gifUrl, title }, resolve)
+    );
+  }, []);
+
   const sendReaction = useCallback((emoji) => {
     socket.emit("reaction", { emoji });
   }, []);
@@ -220,6 +226,7 @@ export function useRoomSocket(roomId, name) {
       sendMessage,
       sendSticker,
       sendPastedSticker,
+      sendGif,
       sendReaction,
       pomodoroStart,
       pomodoroPause,
