@@ -216,27 +216,87 @@ export async function fetchPlaylistTracks(playlistId, limit = 50) {
   return tracks;
 }
 
-function cleanRecommendationQuery(rawTitle) {
-  if (typeof rawTitle !== "string") return "";
-  return rawTitle
+const GENRE_KEYWORDS = [
+  "lofi", "lo-fi", "bollywood", "bhajan", "punjabi", "indie", "rock", "hip hop",
+  "rap", "edm", "chill", "acoustic", "jazz", "classical", "devotional", "sufi",
+  "ghazal", "sad", "romantic", "workout", "study", "anime", "gaming", "podcast",
+  "coding", "phonk", "retro", "90s", "pop", "synthwave", "instrumental", "qawwali",
+];
+
+function normalizeWords(text) {
+  if (typeof text !== "string") return [];
+  return text
+    .toLowerCase()
     .replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
-    .replace(/\b(official|video|audio|lyrics|hd|4k|full song|mv)\b/gi, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 70);
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !["official", "video", "audio", "lyrics", "full", "song", "hd", "4k", "mv", "slowed", "reverb", "remix", "cover", "live", "version"].includes(w));
+}
+
+function isSameSongTitle(candidateTitle, currentTitle) {
+  const currentWords = normalizeWords(currentTitle);
+  const candidateWords = new Set(normalizeWords(candidateTitle));
+  if (currentWords.length === 0) return false;
+  let matches = 0;
+  for (const w of currentWords) {
+    if (candidateWords.has(w)) matches += 1;
+  }
+  return matches / currentWords.length >= 0.6;
+}
+
+function buildGenreQuery({ title, channelTitle, tags = [], categoryId }) {
+  const combined = `${title} ${tags.join(" ")}`.toLowerCase();
+  const matchedGenres = GENRE_KEYWORDS.filter((g) => combined.includes(g));
+
+  // If "Artist - Song Name" format, recommend other songs by the same artist/vibe
+  const dashParts = title.split(/\s[-–|]\s/);
+  if (dashParts.length >= 2 && dashParts[0].trim().length >= 2 && dashParts[0].trim().length <= 35) {
+    const artist = dashParts[0].trim();
+    const genreSuffix = matchedGenres[0] ? `${matchedGenres[0]} songs` : "hit songs";
+    return `${artist} ${genreSuffix}`;
+  }
+
+  // Prefer matched genre/mood keywords + channel or "songs mix"
+  if (matchedGenres.length > 0) {
+    const isMusic = !categoryId || categoryId === "10";
+    return `${matchedGenres.slice(0, 2).join(" ")} ${isMusic ? "songs playlist" : "videos"}`;
+  }
+
+  // Use video tags that aren't just the exact song title
+  const titleWordSet = new Set(normalizeWords(title));
+  const usefulTags = tags
+    .filter((t) => {
+      const words = normalizeWords(t);
+      return words.length > 0 && words.some((w) => !titleWordSet.has(w));
+    })
+    .slice(0, 2);
+
+  if (usefulTags.length > 0) {
+    return `${usefulTags.join(" ")} songs`;
+  }
+
+  if (channelTitle && !/vevo|topic|records|music$/i.test(channelTitle)) {
+    return `${channelTitle} songs`;
+  }
+
+  const core = normalizeWords(title).slice(0, 3).join(" ");
+  return core ? `${core} similar songs mix` : "trending music mix";
 }
 
 export async function fetchRecommendedVideos(videoId, title = "") {
   if (!VIDEO_ID_REGEX.test(videoId)) return [];
 
-  const cacheKey = `rec:${videoId}`;
+  const cacheKey = `rec:v2:${videoId}`;
   const cached = getCached(cacheKey);
   if (cached) return cached;
 
-  let query = cleanRecommendationQuery(title);
+  let resolvedTitle = typeof title === "string" ? title.trim() : "";
+  let channelTitle = "";
+  let tags = [];
+  let categoryId = "";
   const apiKey = process.env.YOUTUBE_API_KEY;
 
-  if (!query && apiKey) {
+  if (apiKey) {
     try {
       const metaRes = await fetch(
         `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${encodeURIComponent(
@@ -246,22 +306,34 @@ export async function fetchRecommendedVideos(videoId, title = "") {
       if (metaRes.ok) {
         const metaData = await metaRes.json();
         const snippet = metaData.items?.[0]?.snippet;
-        query = cleanRecommendationQuery(snippet?.title || snippet?.channelTitle || "");
+        if (snippet) {
+          resolvedTitle = resolvedTitle || snippet.title || "";
+          channelTitle = snippet.channelTitle || "";
+          tags = Array.isArray(snippet.tags) ? snippet.tags : [];
+          categoryId = snippet.categoryId || "";
+        }
       }
     } catch {
       // Fallback below
     }
   }
 
-  if (!query) {
+  if (!resolvedTitle) {
     const meta = await fetchYoutubeMeta(videoId);
-    query = cleanRecommendationQuery(meta.title);
+    resolvedTitle = meta.title || "";
   }
-  if (!query || query === "Untitled") return [];
+  if (!resolvedTitle || resolvedTitle === "Untitled") return [];
+
+  const query = buildGenreQuery({
+    title: resolvedTitle,
+    channelTitle,
+    tags,
+    categoryId,
+  });
 
   const searchResults = await searchYouTube(query);
   const recommendations = searchResults
-    .filter((item) => item.videoId !== videoId)
+    .filter((item) => item.videoId !== videoId && !isSameSongTitle(item.title, resolvedTitle))
     .slice(0, 6);
 
   setCached(cacheKey, recommendations);
