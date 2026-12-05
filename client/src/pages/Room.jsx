@@ -575,6 +575,7 @@ function RoomView({ roomId, name }) {
             <ChatPanel
               messages={chatMessages}
               clientId={clientId}
+              currentTrack={state.currentTrack}
               onSend={actions.sendMessage}
               onSendSticker={actions.sendSticker}
               onSendPastedSticker={actions.sendPastedSticker}

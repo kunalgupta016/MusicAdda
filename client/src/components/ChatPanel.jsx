@@ -3,6 +3,28 @@ import { STICKERS, STICKER_MAP } from "../lib/stickers";
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:4000";
 
+const TRACK_VIBE_RULES = [
+  { keywords: ["lofi", "lo-fi", "study", "chill", "beats", "ambient"], vibe: "lofi chill study" },
+  { keywords: ["bhajan", "aarti", "kirtan", "mantra", "shiv", "krishna", "ram", "hanuman", "devotional"], vibe: "peaceful prayer" },
+  { keywords: ["party", "dance", "club", "dj", "edm", "punjabi", "remix", "bhangra"], vibe: "dance party" },
+  { keywords: ["sad", "breakup", "dard", "judai", "alone", "heartbreak"], vibe: "sad hug" },
+  { keywords: ["love", "romantic", "ishq", "pyar", "dil", "mohabbat"], vibe: "love heart" },
+  { keywords: ["rock", "metal", "guitar", "punk"], vibe: "rock guitar" },
+  { keywords: ["rap", "hip hop", "phonk", "trap", "swag"], vibe: "hip hop swag" },
+  { keywords: ["sufi", "ghazal", "acoustic", "unplugged", "classical"], vibe: "music vibe" },
+];
+
+function inferVibeFromTrack(track) {
+  const title = (track?.title || "").toLowerCase();
+  if (!title) return "";
+  for (const rule of TRACK_VIBE_RULES) {
+    if (rule.keywords.some((kw) => title.includes(kw))) {
+      return rule.vibe;
+    }
+  }
+  return "music vibe";
+}
+
 function isGifUrl(raw) {
   if (typeof raw !== "string") return false;
   const trimmed = raw.trim();
@@ -89,6 +111,7 @@ async function compressPastedSticker(file) {
 export default function ChatPanel({
   messages,
   clientId,
+  currentTrack,
   onSend,
   onSendSticker,
   onSendPastedSticker,
@@ -153,13 +176,16 @@ export default function ChatPanel({
     }
   }, []);
 
+  const trackVibe = inferVibeFromTrack(currentTrack);
+
   useEffect(() => {
     if (!showStickers || pickerTab === "tapri") return;
+    const effectiveQuery = giphyQuery.trim() || trackVibe;
     const timer = setTimeout(() => {
-      fetchGiphy(pickerTab, giphyQuery);
+      fetchGiphy(pickerTab, effectiveQuery);
     }, giphyQuery ? 300 : 0);
     return () => clearTimeout(timer);
-  }, [showStickers, pickerTab, giphyQuery, fetchGiphy]);
+  }, [showStickers, pickerTab, giphyQuery, trackVibe, fetchGiphy]);
 
   function handlePickGif(item) {
     setPasteError(null);
@@ -367,8 +393,13 @@ export default function ChatPanel({
                 onChange={(e) => setGiphyQuery(e.target.value)}
                 placeholder={`Search GIPHY ${pickerTab}…`}
                 maxLength={80}
-                className="mb-2 w-full rounded-lg border border-tapri-brown/20 bg-tapri-paper px-2.5 py-1 text-xs text-tapri-brown placeholder-tapri-brown-light/60 focus:outline-none"
+                className="mb-1.5 w-full rounded-lg border border-tapri-brown/20 bg-tapri-paper px-2.5 py-1 text-xs text-tapri-brown placeholder-tapri-brown-light/60 focus:outline-none"
               />
+              {!giphyQuery.trim() && trackVibe && (
+                <p className="mb-1.5 font-chalk text-[11px] text-tapri-terracotta-dark">
+                  🎵 Suggested for song vibe: <span className="font-semibold">{trackVibe}</span>
+                </p>
+              )}
               {giphyLoading ? (
                 <p className="py-6 text-center font-chalk text-xs text-tapri-brown-light">
                   Loading from GIPHY…
