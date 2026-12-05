@@ -64,12 +64,24 @@ function freshPomodoroState() {
   };
 }
 
-function newRoomState(roomId, roomType = "music", { isPublic = false, roomName = "" } = {}) {
+function normalizePasscode(raw) {
+  if (typeof raw !== "string") return "";
+  const cleaned = raw.trim().replace(/[^a-zA-Z0-9]/g, "").slice(0, 8);
+  return cleaned;
+}
+
+function newRoomState(
+  roomId,
+  roomType = "music",
+  { isPublic = false, roomName = "", passcode = "", autoDj = false } = {}
+) {
   return {
     roomId,
     roomType,
     isPublic: Boolean(isPublic),
     roomName: typeof roomName === "string" ? (sanitizeText(roomName, 50) ?? "") : "",
+    passcode: normalizePasscode(passcode),
+    autoDj: Boolean(autoDj),
     hostClientIds: new Set(),
     users: new Map(),               // clientId -> { name, socketId, connected }
     queue: [],
@@ -92,6 +104,8 @@ function persist(room) {
     roomType: room.roomType,
     isPublic: room.isPublic,
     roomName: room.roomName,
+    hasPasscode: Boolean(room.passcode),
+    autoDj: Boolean(room.autoDj),
     hostClientIds: Array.from(room.hostClientIds),
     queue: room.queue,
     currentTrack: room.currentTrack,
@@ -202,6 +216,7 @@ export async function createRoom(roomType = "music", options = {}) {
   const room = newRoomState(roomId, type, {
     isPublic: Boolean(options?.isPublic),
     roomName: options?.roomName ?? "",
+    passcode: options?.passcode ?? "",
   });
   rooms.set(roomId, room);
   persist(room);
@@ -259,6 +274,8 @@ async function loadRoom(roomId) {
       const room = newRoomState(roomId, doc.roomType, {
         isPublic: doc.isPublic ?? false,
         roomName: doc.roomName ?? "",
+        passcode: doc.passcode ?? "",
+        autoDj: doc.autoDj ?? false,
       });
       room.hostClientIds = new Set(doc.hostClientIds ?? []);
       room.queue = doc.queue ?? [];
@@ -284,6 +301,8 @@ export function serializeRoom(room) {
     roomType: room.roomType,
     isPublic: room.isPublic,
     roomName: room.roomName,
+    hasPasscode: Boolean(room.passcode),
+    autoDj: Boolean(room.autoDj),
     hostClientIds: Array.from(room.hostClientIds),
     users: Array.from(room.users.entries())
       .filter(([, u]) => u.connected)
@@ -305,12 +324,19 @@ export function serializeRoom(room) {
   return payload;
 }
 
-export async function joinRoom(roomId, clientId, socketId, name) {
+export async function joinRoom(roomId, clientId, socketId, name, passcode = "") {
   const room = await loadRoom(roomId);
   if (!room) return null;
 
-  // SECURITY: limit max users per room
   const existingUser = room.users.get(clientId);
+  const isKnownHost = room.hostClientIds.has(clientId);
+  if (room.passcode && !existingUser && !isKnownHost) {
+    if (normalizePasscode(passcode) !== room.passcode) {
+      return "INVALID_PASSCODE";
+    }
+  }
+
+  // SECURITY: limit max users per room
   if (!existingUser && countConnectedUsers(room) >= MAX_USERS_PER_ROOM) {
     return "ROOM_FULL";
   }
@@ -362,6 +388,51 @@ export function addHost(roomId, requesterClientId, targetClientId) {
   if (!room.users.get(targetClientId)?.connected) return null;
 
   room.hostClientIds.add(targetClientId);
+  persist(room);
+  return room;
+}
+
+export function kickUser(roomId, requesterClientId, targetClientId) {
+  const room = rooms.get(roomId);
+  if (!room) return null;
+  if (!room.hostClientIds.has(requesterClientId)) return "NOT_HOST";
+  if (requesterClientId === targetClientId) return "CANNOT_KICK_SELF";
+  if (room.hostClientIds.has(targetClientId)) return "CANNOT_KICK_HOST";
+
+  const target = room.users.get(targetClientId);
+  if (!target) return null;
+
+  const targetSocketId = target.socketId;
+  room.users.delete(targetClientId);
+  persist(room);
+  return { room, targetSocketId };
+}
+
+export function toggleAutoDj(roomId, clientId) {
+  const room = rooms.get(roomId);
+  if (!room) return null;
+  if (!room.hostClientIds.has(clientId)) return "NOT_HOST";
+  room.autoDj = !room.autoDj;
+  persist(room);
+  return room;
+}
+
+export function setAutoDjTrack(roomId, track) {
+  const room = rooms.get(roomId);
+  if (!room || !room.autoDj || room.currentTrack || !track?.videoId) return null;
+  room.currentTrack = {
+    itemId: nanoid(10),
+    source: "youtube",
+    trackId: track.videoId,
+    title: track.title || "Untitled",
+    thumbnail: track.thumbnail || "",
+    addedBy: "Auto-DJ 📻",
+    addedByClientId: "",
+    addedAt: new Date(),
+    votes: [],
+    repeatCount: 1,
+  };
+  room.playbackState = { ...freshPlaybackState(), isPlaying: true };
   persist(room);
   return room;
 }

@@ -112,10 +112,12 @@ export default function ChatPanel({
   messages,
   clientId,
   currentTrack,
+  typingUsers = [],
   onSend,
   onSendSticker,
   onSendPastedSticker,
   onSendGif,
+  onTyping,
 }) {
   const [text, setText] = useState("");
   const [showStickers, setShowStickers] = useState(false);
@@ -127,6 +129,7 @@ export default function ChatPanel({
   const [pasteError, setPasteError] = useState(null);
   const listRef = useRef(null);
   const pickerRef = useRef(null);
+  const lastTypingEmitRef = useRef(0);
 
   useEffect(() => {
     const el = listRef.current;
@@ -148,6 +151,7 @@ export default function ChatPanel({
     const trimmed = text.trim();
     if (!trimmed) return;
     onSend(trimmed);
+    onTyping?.(false);
     setText("");
   }
 
@@ -437,6 +441,16 @@ export default function ChatPanel({
         </div>
       )}
 
+      {typingUsers.length > 0 && (
+        <p className="border-t border-tapri-brown/10 px-3 py-1 font-chalk text-[11px] text-tapri-brown-light">
+          {typingUsers.length === 1
+            ? `${typingUsers[0].name} is typing…`
+            : `${typingUsers.map((u) => u.name).slice(0, 2).join(", ")} ${
+                typingUsers.length > 2 ? `& ${typingUsers.length - 2} more ` : ""
+              }are typing…`}
+        </p>
+      )}
+
       {pasteError && (
         <p className="border-t border-tapri-brown/15 px-3 py-1 text-xs text-tapri-red">
           {pasteError}
@@ -461,9 +475,17 @@ export default function ChatPanel({
           type="text"
           value={text}
           onChange={(e) => {
-            setText(e.target.value);
+            const nextVal = e.target.value;
+            setText(nextVal);
             if (pasteError) setPasteError(null);
+            if (!nextVal.trim()) {
+              onTyping?.(false);
+            } else if (Date.now() - lastTypingEmitRef.current > 1500) {
+              lastTypingEmitRef.current = Date.now();
+              onTyping?.(true);
+            }
           }}
+          onBlur={() => onTyping?.(false)}
           onPaste={handlePaste}
           placeholder="Message or paste sticker / GIF…"
           maxLength={500}

@@ -13,6 +13,8 @@ import {
   nextSong,
   trackEnded,
   isHost,
+  kickUser,
+  toggleAutoDj,
 } from "../src/utils/roomManager.js";
 
 describe("roomManager", () => {
@@ -198,5 +200,22 @@ describe("roomManager", () => {
     assert.equal(result.room.queue.length, 2);
     assert.equal(result.room.queue[0].trackId, "p2");
     assert.equal(result.room.queue[1].trackId, "p3");
+  });
+
+  it("enforces room passcode, host kickUser, and toggleAutoDj", async () => {
+    const roomId = await createRoom("music", { passcode: "1234" });
+    await joinRoom(roomId, "host-1", "sock-1", "Host", "1234");
+
+    assert.equal(await joinRoom(roomId, "guest-1", "sock-2", "Guest", "0000"), "INVALID_PASSCODE");
+    const joined = await joinRoom(roomId, "guest-1", "sock-2", "Guest", "1234");
+    assert.equal(joined.users.has("guest-1"), true);
+
+    assert.equal(toggleAutoDj(roomId, "guest-1"), "NOT_HOST");
+    assert.equal(toggleAutoDj(roomId, "host-1").autoDj, true);
+
+    assert.equal(kickUser(roomId, "guest-1", "host-1"), "NOT_HOST");
+    const kicked = kickUser(roomId, "host-1", "guest-1");
+    assert.equal(kicked.targetSocketId, "sock-2");
+    assert.equal(getRoom(roomId).users.has("guest-1"), false);
   });
 });

@@ -8,14 +8,15 @@ const DEFAULT_TITLE = "musicAdda ☕";
 // Owns the socket connection + shared room state for a room page.
 // Server broadcasts the *entire* room state on every change, so the client
 // just replaces its local copy each time — no incremental merge logic needed.
-export function useRoomSocket(roomId, name) {
+export function useRoomSocket(roomId, name, passcode = "") {
   const clientId = useRef(getClientId()).current;
   const [state, setState] = useState(null);
-  const [status, setStatus] = useState("connecting"); // connecting | joined | error
+  const [status, setStatus] = useState("connecting"); // connecting | joined | passcode | error
   const [error, setError] = useState(null);
   const [chatMessages, setChatMessages] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [clockOffsetMs, setClockOffsetMs] = useState(0);
+  const [typingUsers, setTypingUsers] = useState([]);
 
   useEffect(() => {
     if (!roomId || !name) return;
@@ -35,16 +36,20 @@ export function useRoomSocket(roomId, name) {
     }
 
     function join() {
-      socket.emit("join-room", { roomId, clientId, name }, (res) => {
+      socket.emit("join-room", { roomId, clientId, name, passcode }, (res) => {
         if (cancelled) return;
         if (res?.ok) {
           if (res.state?.serverTime) {
             setClockOffsetMs(res.state.serverTime - Date.now());
           }
+          setError(null);
           setState(res.state);
           setChatMessages(res.chatHistory ?? []);
           setStatus("joined");
           measureClockOffset();
+        } else if (res?.code === "INVALID_PASSCODE") {
+          setError(passcode ? res.error : null);
+          setStatus("passcode");
         } else {
           setError(res?.error || "Failed to join room");
           setStatus("error");
@@ -80,9 +85,44 @@ export function useRoomSocket(roomId, name) {
       }
     }
 
+    const typingTimers = new Map();
+
+    function onUserTyping(payload) {
+      if (cancelled || !payload?.clientId || payload.clientId === clientId) return;
+      const existingTimer = typingTimers.get(payload.clientId);
+      if (existingTimer) clearTimeout(existingTimer);
+
+      if (!payload.isTyping) {
+        typingTimers.delete(payload.clientId);
+        setTypingUsers((prev) => prev.filter((u) => u.clientId !== payload.clientId));
+        return;
+      }
+
+      setTypingUsers((prev) => {
+        if (prev.some((u) => u.clientId === payload.clientId)) return prev;
+        return [...prev, { clientId: payload.clientId, name: payload.name || "Someone" }];
+      });
+
+      const timer = setTimeout(() => {
+        typingTimers.delete(payload.clientId);
+        if (!cancelled) {
+          setTypingUsers((prev) => prev.filter((u) => u.clientId !== payload.clientId));
+        }
+      }, 3000);
+      typingTimers.set(payload.clientId, timer);
+    }
+
+    function onKicked(payload) {
+      if (cancelled) return;
+      setError(payload?.error || "You were removed from the room by a host.");
+      setStatus("error");
+    }
+
     socket.on("connect", join);
     socket.on("sync-state", onSyncState);
     socket.on("chat-message", onChatMessage);
+    socket.on("user-typing", onUserTyping);
+    socket.on("kicked", onKicked);
     document.addEventListener("visibilitychange", handleVisibilitySync);
 
     if (socket.connected) join();
@@ -90,13 +130,17 @@ export function useRoomSocket(roomId, name) {
     return () => {
       cancelled = true;
       clearInterval(pingInterval);
+      for (const t of typingTimers.values()) clearTimeout(t);
+      typingTimers.clear();
       document.removeEventListener("visibilitychange", handleVisibilitySync);
       if (socket.connected) socket.emit("leave-room");
       socket.off("connect", join);
       socket.off("sync-state", onSyncState);
       socket.off("chat-message", onChatMessage);
+      socket.off("user-typing", onUserTyping);
+      socket.off("kicked", onKicked);
     };
-  }, [roomId, name, clientId]);
+  }, [roomId, name, passcode, clientId]);
 
   // Clear unread state the moment the tab comes back into view.
   useEffect(() => {
@@ -166,6 +210,18 @@ export function useRoomSocket(roomId, name) {
     socket.emit("make-host", { targetClientId });
   }, []);
 
+  const kickUser = useCallback((targetClientId) => {
+    socket.emit("kick-user", { targetClientId });
+  }, []);
+
+  const toggleAutoDj = useCallback(() => {
+    socket.emit("toggle-auto-dj", {});
+  }, []);
+
+  const sendTyping = useCallback((isTyping) => {
+    socket.emit("typing", { isTyping: Boolean(isTyping) });
+  }, []);
+
   const sendMessage = useCallback((text) => {
     return new Promise((resolve) => socket.emit("chat-message", { text }, resolve));
   }, []);
@@ -219,6 +275,7 @@ export function useRoomSocket(roomId, name) {
     chatMessages,
     unreadCount,
     clockOffsetMs,
+    typingUsers,
     actions: {
       addToQueue,
       addPlaylistToQueue,
@@ -233,10 +290,13 @@ export function useRoomSocket(roomId, name) {
       pause,
       seek,
       makeHost,
+      kickUser,
+      toggleAutoDj,
       sendMessage,
       sendSticker,
       sendPastedSticker,
       sendGif,
+      sendTyping,
       sendReaction,
       pomodoroStart,
       pomodoroPause,

@@ -3,6 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { useRoomSocket } from "../hooks/useRoomSocket";
 import { useWakeLock } from "../hooks/useWakeLock";
 import { useMediaSession } from "../hooks/useMediaSession";
+import { useTheme } from "../hooks/useTheme";
 import { getSavedName, saveName } from "../lib/identity";
 import Seo from "../components/Seo";
 import YoutubePlayer from "../components/YoutubePlayer";
@@ -73,8 +74,48 @@ export default function Room() {
   );
 }
 
+function PasscodeGate({ error, onSubmit }) {
+  const [pin, setPin] = useState("");
+
+  function handleSubmit(e) {
+    e.preventDefault();
+    const cleaned = pin.trim();
+    if (!cleaned) return;
+    onSubmit(cleaned);
+  }
+
+  return (
+    <div className="flex min-h-screen items-center justify-center px-4">
+      <form onSubmit={handleSubmit} className="board-frame w-full max-w-sm rounded-2xl bg-tapri-paper px-6 py-8 text-center">
+        <p className="font-chalk text-tapri-terracotta-dark">Private Adda 🔒</p>
+        <h1 className="mt-1 font-heading text-2xl font-bold text-tapri-brown">Enter Room PIN</h1>
+        <p className="mt-1 text-sm text-tapri-brown-light">This room is protected by a passcode.</p>
+        <input
+          autoFocus
+          type="password"
+          value={pin}
+          onChange={(e) => setPin(e.target.value.replace(/[^a-zA-Z0-9]/g, ""))}
+          placeholder="Room PIN"
+          maxLength={8}
+          className="board-frame-sm mt-6 w-full rounded-lg bg-tapri-cream px-3 py-2 text-center text-tapri-brown placeholder-tapri-brown-light/60 focus:outline-none"
+        />
+        {error && <p className="mt-2 text-xs font-medium text-tapri-red">{error}</p>}
+        <button
+          type="submit"
+          disabled={!pin.trim()}
+          className="tapri-btn mt-4 w-full rounded-lg bg-tapri-terracotta px-4 py-2 font-heading font-semibold text-tapri-cream hover:bg-tapri-terracotta-dark disabled:opacity-50"
+        >
+          Unlock Room
+        </button>
+      </form>
+    </div>
+  );
+}
+
 function RoomView({ roomId, name }) {
-  const { clientId, state, status, error, isHost, chatMessages, clockOffsetMs, actions } = useRoomSocket(roomId, name);
+  const [passcode, setPasscode] = useState("");
+  const { theme, toggleTheme } = useTheme();
+  const { clientId, state, status, error, isHost, chatMessages, clockOffsetMs, typingUsers, actions } = useRoomSocket(roomId, name, passcode);
   const clockOffsetRef = useRef(clockOffsetMs);
   useEffect(() => {
     clockOffsetRef.current = clockOffsetMs;
@@ -400,6 +441,10 @@ function RoomView({ roomId, name }) {
     onToggleMute: handleToggleMute,
   });
 
+  if (status === "passcode") {
+    return <PasscodeGate error={error} onSubmit={setPasscode} />;
+  }
+
   if (status === "error") {
     return (
       <div className="flex min-h-screen flex-col items-center justify-center px-4 text-center">
@@ -449,6 +494,14 @@ function RoomView({ roomId, name }) {
           </Link>
           <button
             type="button"
+            onClick={toggleTheme}
+            title={theme === "dark" ? "Switch to Light Mode" : "Switch to Lo-Fi Dark Mode"}
+            className="tapri-btn rounded-full bg-tapri-paper px-3 py-1.5 font-heading text-sm font-semibold text-tapri-brown hover:bg-tapri-mustard/30"
+          >
+            {theme === "dark" ? "☀️" : "🌙"}
+          </button>
+          <button
+            type="button"
             onClick={handleToggleAudioOnly}
             aria-pressed={audioOnly}
             className={`tapri-btn rounded-full px-3.5 py-1.5 font-heading text-sm font-semibold ${
@@ -495,6 +548,8 @@ function RoomView({ roomId, name }) {
             muted={muted}
             volume={volume}
             clockOffsetMs={clockOffsetMs}
+            autoDj={Boolean(state.autoDj)}
+            onToggleAutoDj={actions.toggleAutoDj}
             onPlay={handleHostPlay}
             onPause={handleHostPause}
             onSeekCommit={(value) => {
@@ -565,7 +620,13 @@ function RoomView({ roomId, name }) {
             <h2 className="mb-2 font-heading text-sm font-semibold uppercase tracking-wide text-tapri-brown-light">
               In the Adda ({state.users.length})
             </h2>
-            <UserList users={state.users} clientId={clientId} isHost={isHost} onMakeHost={actions.makeHost} />
+            <UserList
+              users={state.users}
+              clientId={clientId}
+              isHost={isHost}
+              onMakeHost={actions.makeHost}
+              onKickUser={actions.kickUser}
+            />
           </div>
 
           <div>
@@ -576,10 +637,12 @@ function RoomView({ roomId, name }) {
               messages={chatMessages}
               clientId={clientId}
               currentTrack={state.currentTrack}
+              typingUsers={typingUsers}
               onSend={actions.sendMessage}
               onSendSticker={actions.sendSticker}
               onSendPastedSticker={actions.sendPastedSticker}
               onSendGif={actions.sendGif}
+              onTyping={actions.sendTyping}
             />
           </div>
 

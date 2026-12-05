@@ -12,6 +12,9 @@ import {
   joinRoom,
   disconnectSocket,
   addHost,
+  kickUser,
+  toggleAutoDj,
+  setAutoDjTrack,
   addToQueue,
   queueFromHistory,
   replayNow,
@@ -35,6 +38,7 @@ import {
   extractPlaylistId,
   fetchYoutubeMeta,
   fetchPlaylistTracks,
+  fetchRecommendedVideos,
 } from "../utils/youtube.js";
 import {
   validateRoomId,
@@ -93,8 +97,12 @@ export function registerRoomHandlers(io, socket) {
         return ack?.({ ok: false, error: "Missing or invalid roomId / clientId" });
       }
 
-      const result = await joinRoom(roomId, clientId, socket.id, name);
+      const passcode = typeof payload?.passcode === "string" ? payload.passcode : "";
+      const result = await joinRoom(roomId, clientId, socket.id, name, passcode);
 
+      if (result === "INVALID_PASSCODE") {
+        return ack?.({ ok: false, code: "INVALID_PASSCODE", error: "Incorrect or missing room PIN" });
+      }
       if (result === "ROOM_FULL") {
         return ack?.({ ok: false, error: "Room is full (max 50 users)" });
       }
@@ -467,8 +475,42 @@ export function registerRoomHandlers(io, socket) {
   });
 
   // -----------------------------------------------------------------------
-  // NEXT SONG (Skip) — host only
+  // TYPING INDICATOR — ephemeral relay
   // -----------------------------------------------------------------------
+  socket.on("typing", (payload) => {
+    try {
+      const { roomId, clientId } = socket.data;
+      if (!roomId || !clientId) return;
+      const room = getRoom(roomId);
+      const name = room?.users.get(clientId)?.name ?? "Someone";
+      socket.to(roomId).emit("user-typing", {
+        clientId,
+        name,
+        isTyping: Boolean(payload?.isTyping),
+      });
+    } catch {
+      // Ignore ephemeral typing errors
+    }
+  });
+
+  // -----------------------------------------------------------------------
+  // NEXT SONG (Skip) — host only (supports Auto-DJ when queue is empty)
+  // -----------------------------------------------------------------------
+  async function tryAutoDj(roomId, lastTrack) {
+    const room = getRoom(roomId);
+    if (!room || !room.autoDj || room.currentTrack || !lastTrack?.trackId) return;
+    try {
+      const recs = await fetchRecommendedVideos(lastTrack.trackId, lastTrack.title);
+      const recentIds = new Set([lastTrack.trackId, ...room.history.slice(0, 8).map((h) => h.trackId)]);
+      const pick = recs.find((r) => !recentIds.has(r.videoId)) || recs[0];
+      if (pick && setAutoDjTrack(roomId, pick)) {
+        broadcastState(io, roomId);
+      }
+    } catch (err) {
+      log.warn(`Auto-DJ recommendation failed for ${roomId}: ${err.message}`);
+    }
+  }
+
   socket.on("next-song", (_payload, ack) => {
     try {
       if (rateLimited(socket, "next-song", ack)) return;
@@ -476,11 +518,15 @@ export function registerRoomHandlers(io, socket) {
       const { roomId, clientId } = socket.data;
       if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
 
+      const prevTrack = getRoom(roomId)?.currentTrack;
       const updated = nextSong(roomId, clientId);
       if (updated === "NOT_HOST") return ack?.({ ok: false, error: "Only a host can skip" });
       if (!updated) return ack?.({ ok: false, error: "Room not found" });
       ack?.({ ok: true });
       broadcastState(io, roomId);
+      if (!updated.currentTrack && updated.autoDj && prevTrack) {
+        tryAutoDj(roomId, prevTrack);
+      }
     } catch (err) {
       log.error("next-song error:", err.message);
       ack?.({ ok: false, error: "Internal error" });
@@ -497,12 +543,63 @@ export function registerRoomHandlers(io, socket) {
       const { roomId } = socket.data;
       if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
 
+      const prevTrack = getRoom(roomId)?.currentTrack;
       const updated = trackEnded(roomId);
       if (!updated) return ack?.({ ok: false, error: "Room not found" });
       ack?.({ ok: true });
       broadcastState(io, roomId);
+      if (!updated.currentTrack && updated.autoDj && prevTrack) {
+        tryAutoDj(roomId, prevTrack);
+      }
     } catch (err) {
       log.error("track-ended error:", err.message);
+      ack?.({ ok: false, error: "Internal error" });
+    }
+  });
+
+  // -----------------------------------------------------------------------
+  // TOGGLE AUTO-DJ & KICK USER — host only
+  // -----------------------------------------------------------------------
+  socket.on("toggle-auto-dj", (_payload, ack) => {
+    try {
+      if (rateLimited(socket, "toggle-auto-dj", ack)) return;
+      const { roomId, clientId } = socket.data;
+      if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
+      const updated = toggleAutoDj(roomId, clientId);
+      if (updated === "NOT_HOST") return ack?.({ ok: false, error: "Only a host can toggle Auto-DJ" });
+      if (!updated) return ack?.({ ok: false, error: "Room not found" });
+      ack?.({ ok: true, autoDj: updated.autoDj });
+      broadcastState(io, roomId);
+    } catch (err) {
+      log.error("toggle-auto-dj error:", err.message);
+      ack?.({ ok: false, error: "Internal error" });
+    }
+  });
+
+  socket.on("kick-user", (payload, ack) => {
+    try {
+      if (rateLimited(socket, "kick-user", ack)) return;
+      const { roomId, clientId } = socket.data;
+      if (!roomId) return ack?.({ ok: false, error: "Not in a room" });
+      const targetClientId = validateClientId(payload?.targetClientId);
+      if (!targetClientId) return ack?.({ ok: false, error: "Invalid targetClientId" });
+
+      const result = kickUser(roomId, clientId, targetClientId);
+      if (result === "NOT_HOST") return ack?.({ ok: false, error: "Only a host can kick users" });
+      if (result === "CANNOT_KICK_HOST") return ack?.({ ok: false, error: "Cannot kick another host" });
+      if (result === "CANNOT_KICK_SELF") return ack?.({ ok: false, error: "Cannot kick yourself" });
+      if (!result) return ack?.({ ok: false, error: "User not found" });
+
+      const targetSocket = io.sockets.sockets.get(result.targetSocketId);
+      if (targetSocket) {
+        targetSocket.emit("kicked", { error: "You were removed from the room by a host." });
+        targetSocket.leave(roomId);
+        targetSocket.data.roomId = null;
+      }
+      ack?.({ ok: true });
+      broadcastState(io, roomId);
+    } catch (err) {
+      log.error("kick-user error:", err.message);
       ack?.({ ok: false, error: "Internal error" });
     }
   });

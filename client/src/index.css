@@ -27,6 +27,30 @@ html, body {
   width: 100%;
 }
 
+html[data-theme="dark"] {
+  --color-tapri-cream: #181411;
+  --color-tapri-paper: #231d18;
+  --color-tapri-brown: #f3e4c2;
+  --color-tapri-brown-light: #cbb793;
+  --color-tapri-terracotta: #d95d24;
+  --color-tapri-terracotta-dark: #f07b42;
+  --color-tapri-mustard: #e3a530;
+  --color-tapri-mustard-dark: #c78a1c;
+  --color-tapri-red: #f26b5b;
+  --color-tapri-green: #4fb365;
+  --color-tapri-chalk: #f2e6c9;
+  --color-tapri-board: #121814;
+}
+
+html[data-theme="dark"] .board-frame {
+  box-shadow: 5px 5px 0 rgba(0, 0, 0, 0.75);
+}
+
+html[data-theme="dark"] .board-frame-sm,
+html[data-theme="dark"] .tapri-btn {
+  box-shadow: 3px 3px 0 rgba(0, 0, 0, 0.7);
+}
+
 body {
   margin: 0;
   font-family: var(--font-body);

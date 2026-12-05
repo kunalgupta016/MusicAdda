@@ -33,7 +33,8 @@ router.post("/", createRoomLimiter, async (req, res) => {
   const roomType = req.body?.roomType === "study" ? "study" : "music";
   const isPublic = Boolean(req.body?.isPublic);
   const roomName = typeof req.body?.roomName === "string" ? req.body.roomName : "";
-  const roomId = await createRoom(roomType, { isPublic, roomName });
+  const passcode = typeof req.body?.passcode === "string" ? req.body.passcode : "";
+  const roomId = await createRoom(roomType, { isPublic, roomName, passcode });
   if (!roomId) {
     return res.status(503).json({ error: "Server at room capacity. Try again later." });
   }
@@ -43,6 +44,7 @@ router.post("/", createRoomLimiter, async (req, res) => {
     roomType,
     isPublic: room?.isPublic ?? isPublic,
     roomName: room?.roomName ?? "",
+    hasPasscode: Boolean(room?.passcode),
   });
 });
 
