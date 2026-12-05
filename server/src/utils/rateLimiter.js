@@ -15,7 +15,7 @@ const log = createLogger("rate-limit");
 
 // Default limits: { windowMs, max }
 const DEFAULT_LIMITS = {
-  "join-room":       { windowMs: 30_000, max: 3  },
+  "join-room":       { windowMs: 30_000, max: 10 },
   "chat-message":    { windowMs: 10_000, max: 5  },
   "add-to-queue":    { windowMs: 10_000, max: 3  },
   "add-playlist":    { windowMs: 30_000, max: 2  },

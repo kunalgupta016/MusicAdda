@@ -33,12 +33,28 @@ function extractImgSrcFromHtml(html) {
   return match ? match[1] : null;
 }
 
-function readFileAsDataUrl(file) {
+async function detectImageMime(file) {
+  if (file.type && file.type.startsWith("image/")) return file.type;
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const ascii = String.fromCharCode(...header);
+  if (ascii.startsWith("RIFF") && ascii.slice(8, 12) === "WEBP") return "image/webp";
+  if (ascii.startsWith("GIF8")) return "image/gif";
+  if (header[0] === 0x89 && header[1] === 0x50 && header[2] === 0x4e && header[3] === 0x47) {
+    return "image/png";
+  }
+  if (header[0] === 0xff && header[1] === 0xd8 && header[2] === 0xff) return "image/jpeg";
+  return null;
+}
+
+function readFileAsDataUrl(file, overrideMime) {
   return new Promise((resolve, reject) => {
+    const blob = overrideMime && file.type !== overrideMime
+      ? new Blob([file], { type: overrideMime })
+      : file;
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result || ""));
     reader.onerror = () => reject(new Error("Read failed"));
-    reader.readAsDataURL(file);
+    reader.readAsDataURL(blob);
   });
 }
 
@@ -157,6 +173,39 @@ export default function ChatPanel({
     setShowStickers(false);
   }
 
+  async function sendStickerFile(file) {
+    setPasteError(null);
+    try {
+      const mime = await detectImageMime(file);
+      if (!mime) {
+        setPasteError("Unsupported clipboard file — copy a sticker, GIF, or image.");
+        return;
+      }
+
+      // Preserve animation for WebP & GIF stickers up to 130 KB
+      if ((mime === "image/webp" || mime === "image/gif") && file.size <= 130_000) {
+        const rawDataUrl = await readFileAsDataUrl(file, mime);
+        if (rawDataUrl.length <= 180_000) {
+          const res = await onSendPastedSticker?.(rawDataUrl);
+          if (res && !res.ok) setPasteError(res.error || "Couldn't send pasted sticker.");
+          return;
+        }
+      }
+
+      const dataUrl = await compressPastedSticker(file);
+      if (!dataUrl) {
+        setPasteError("Sticker/GIF image is too large. Try pasting its link instead.");
+        return;
+      }
+      const res = await onSendPastedSticker?.(dataUrl);
+      if (res && !res.ok) {
+        setPasteError(res.error || "Couldn't send pasted sticker.");
+      }
+    } catch {
+      setPasteError("Couldn't read pasted sticker or GIF.");
+    }
+  }
+
   async function handlePaste(e) {
     const html = e.clipboardData?.getData("text/html") || "";
     const plain = e.clipboardData?.getData("text/plain")?.trim() || "";
@@ -180,43 +229,38 @@ export default function ChatPanel({
       return;
     }
 
-    // 3. Binary image/GIF from clipboard (WhatsApp Web stickers, local screenshots)
-    const items = Array.from(e.clipboardData?.items || []);
-    const imageItem = items.find((item) => item.type.startsWith("image/"));
-    if (!imageItem) return;
-
-    e.preventDefault();
-    setPasteError(null);
-    const file = imageItem.getAsFile();
-    if (!file) return;
-
-    try {
-      // Preserve animation for small raw GIF files (<= 22 KB)
-      if (file.type === "image/gif" && file.size <= 22_000) {
-        const rawDataUrl = await readFileAsDataUrl(file);
-        if (rawDataUrl.length <= 30_000) {
-          const res = await onSendPastedSticker?.(rawDataUrl);
-          if (res && !res.ok) setPasteError(res.error || "Couldn't send pasted GIF.");
-          return;
-        }
-      }
-
-      const dataUrl = await compressPastedSticker(file);
-      if (!dataUrl) {
-        setPasteError("Sticker/GIF image is too large. Try pasting its link instead.");
-        return;
-      }
-      const res = await onSendPastedSticker?.(dataUrl);
-      if (res && !res.ok) {
-        setPasteError(res.error || "Couldn't send pasted sticker.");
-      }
-    } catch {
-      setPasteError("Couldn't read pasted sticker or GIF.");
+    // 3. Binary image / WebP / GIF from clipboard (check both files & items, including octet-stream)
+    const files = Array.from(e.clipboardData?.files || []);
+    if (files.length > 0) {
+      e.preventDefault();
+      await sendStickerFile(files[0]);
+      return;
     }
+
+    const items = Array.from(e.clipboardData?.items || []);
+    const fileItem = items.find((item) => item.kind === "file");
+    if (!fileItem) return;
+
+    const file = fileItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    await sendStickerFile(file);
+  }
+
+  async function handleDrop(e) {
+    const files = Array.from(e.dataTransfer?.files || []);
+    if (files.length === 0) return;
+    e.preventDefault();
+    await sendStickerFile(files[0]);
   }
 
   return (
-    <div ref={pickerRef} className="board-frame-sm relative flex h-80 flex-col rounded-lg bg-tapri-paper">
+    <div
+      ref={pickerRef}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={handleDrop}
+      className="board-frame-sm relative flex h-80 flex-col rounded-lg bg-tapri-paper"
+    >
       <div ref={listRef} className="flex-1 space-y-2 overflow-y-auto p-3">
         {messages.length === 0 && (
           <p className="font-chalk text-sm text-tapri-brown-light">Say something to the adda…</p>
