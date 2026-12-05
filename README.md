@@ -11,19 +11,21 @@ Create a room, share the link, paste a YouTube video — everyone in the room he
 | | |
 |---|---|
 | 🔗 **Instant rooms** | Create a room, get a shareable link, done. No login required to join. |
-| 🎬 **Synced YouTube playback** | Play/pause/seek/±10s stays in sync across every connected listener, within a fraction of a second. |
-| 👑 **Multiple hosts** | Any host can grant host access to someone else — it adds them, it doesn't hand off exclusively, so a room can have several people driving playback at once. If every host disconnects, the next connected listener is promoted automatically. |
+| 🎬 **Synced YouTube playback** | Play/pause/seek/±10s stays in sync across every connected listener, co-hosts, and same-user tabs via NTP-style clock-offset calibration (`ping-sync`). |
+| 👑 **Multiple hosts & moderation** | Any host can grant host access to someone else (`Make host`), or **Kick** disruptive users. If every host disconnects, the next connected listener is promoted automatically. |
+| 🔒 **Optional room PIN** | Private rooms can be protected with an optional 4–8 character passcode (`PasscodeGate` lock screen on join). |
 | 🔁 **Per-track repeat** | Every track has its own repeat counter — bump it to have that song play a few times in a row before the queue moves on. Adding a link that's already current or already queued bumps its counter instead of creating a duplicate row. |
-| 🔇 **Personal mute** | Mute is local to you — it silences your own audio without pausing the room, and without affecting anyone else. |
-| 💬 **Room chat** | A live text chat alongside the music, so it actually feels like a listening party — with a badge + browser notification if you're away when a message lands. |
+| 🔇 **Personal mute & 5% volume steps** | Local mute toggle and `−` / `+` 5% volume buttons adjust audio just for you without affecting anyone else. |
+| 💬 **Rich room chat & stickers** | Live chat with typing indicators (`"Aman is typing…"`), 12 Tapri stickers, **GIPHY GIFs & Stickers** (with genre-matched vibe suggestions + multi-key rotation), and clipboard paste / drag-and-drop for animated WhatsApp WebP & external GIFs. |
 | 🎉 **Floating reactions** | Drop a ❤️ 🔥 😂 👏 ☕ mid-song and watch it float up for everyone — like a live stream, zero setup. |
 | 🗳️ **Upvote the queue** | Anyone can upvote a queued track — the most-upvoted song plays next. Democratic, not host-gated. |
 | 🕘 **Session history** | Every track that's played is logged with a timestamp — **Replay** (host-only) jumps to it right now, **+ Queue** (anyone) adds it back to the end of the line. |
 | 🔍 **In-app YouTube search & playlists** | Search YouTube directly inside the room (YouTube Data API v3 with `yt-search` fallback + 10-minute TTL cache) or paste a full playlist URL to batch-import up to 50 tracks in one atomic operation. |
+| ✨ **Genre recommendations & Auto-DJ** | Suggests similar genre/artist tracks (filtering out re-uploads of the current song), plus a host **📻 Auto-DJ** toggle for continuous radio playback when the queue ends. |
 | 🌍 **Public room discovery** | Name your room and toggle **Public** vs. **Private** — active public rooms appear on the home page under **Live Public Tapris** with listener counts and now-playing titles. |
-| 🎧 **Audio-only / low-bandwidth mode** | Collapse the video player into a compact audio-only equalizer card while keeping playback synced and uninterrupted. |
+| 🎧 **Audio-only & Lo-Fi Dark Mode** | Collapse the video player into a compact audio-only equalizer card, or toggle **🌙 Lo-Fi Dark** theme across the app. |
 | 📚 **Study rooms & Pomodoro** | A dedicated room mode with GridFS PDF sharing, a **host-synced Pomodoro timer** (25m Focus / 5m Break), and personal **Web Audio API focus soundscapes** (🌲 Forest, 💧 Water, 🌧️ Rain, 🔥 Campfire, or None). |
-| 🛡️ **Production-ready & scalable** | `helmet` CSP headers, per-IP and sliding-window Socket.io rate limiting, optional **Redis Pub/Sub adapter** (`@socket.io/redis-adapter`) for horizontal scaling, `/health` diagnostics, 20 unit tests, and GitHub Actions CI. |
+| 🛡️ **Production-ready & scalable** | `helmet` CSP headers, per-IP and sliding-window Socket.io rate limiting, 2-minute empty-room + MongoDB/GridFS TTL cleanup, optional **Redis Pub/Sub adapter** (`@socket.io/redis-adapter`), `/health` diagnostics, 21 unit tests, Playwright E2E tests, and GitHub Actions CI. |
 
 ---
 
@@ -33,8 +35,8 @@ Create a room, share the link, paste a YouTube video — everyone in the room he
 - **Backend:** Node.js + Express + Helmet + Rate Limiting
 - **Real-time:** Socket.io (with optional `@socket.io/redis-adapter` for multi-instance scaling)
 - **Database:** MongoDB (Mongoose + GridFS) — optional, for persistence & Study Room PDFs
-- **Playback & Search:** YouTube IFrame Player API, YouTube Data API v3 (`yt-search` fallback), Web Audio API (procedural focus soundscapes)
-- **Testing & CI:** Node.js built-in test runner (`node:test`), `oxlint`, GitHub Actions
+- **Playback, Search & GIFs:** YouTube IFrame Player API, YouTube Data API v3 (`yt-search` fallback), GIPHY REST API (with multi-key rotation), Web Audio API (procedural focus soundscapes)
+- **Testing & CI:** Node.js built-in test runner (`node:test`), Playwright (2-browser E2E), `oxlint`, GitHub Actions
 
 The frontend and backend are fully decoupled — they only talk over HTTP and Socket.io — so they deploy independently (see [DEPLOYMENT.md](DEPLOYMENT.md)).
 
@@ -58,14 +60,14 @@ npm run dev              # → http://localhost:5173
 
 Open `http://localhost:5173`, hit **Start a Room**, and paste a YouTube link. To see it sync live, open the room link in a **different browser or an incognito window** — identity now persists per-browser (see below), so a second regular tab in the same browser will join as the same person, not a separate listener.
 
-> `MONGODB_URI`, `YOUTUBE_API_KEY`, and `REDIS_URL` are all optional. Without `MONGODB_URI`, rooms live in memory; without `YOUTUBE_API_KEY`, search/playlists fall back to `yt-search`; without `REDIS_URL`, Socket.io uses its default in-memory adapter.
+> `MONGODB_URI`, `YOUTUBE_API_KEY`, `GIPHY_API_KEY`, and `REDIS_URL` are all optional. Without `MONGODB_URI`, rooms live in memory; without `YOUTUBE_API_KEY`, search/playlists/recommendations fall back to `yt-search`; `GIPHY_API_KEY` supports comma-separated keys for automatic rotation; without `REDIS_URL`, Socket.io uses its default in-memory adapter.
 
 ---
 
 ## 🧪 Testing & CI
 
 ```bash
-# Run server unit tests (20 tests covering roomManager & input sanitization)
+# Run server unit tests (21 tests covering roomManager, PINs, kick, Auto-DJ & sanitization)
 cd server
 npm test
 
@@ -73,6 +75,12 @@ npm test
 cd client
 npm run lint
 npm run build
+
+# Run Playwright 2-browser E2E sync test
+cd e2e
+npm install
+npx playwright install chromium
+npm run test:e2e
 ```
 
 Every push and pull request to `main` automatically runs these checks via [`.github/workflows/ci.yml`](.github/workflows/ci.yml).
@@ -83,16 +91,17 @@ Every push and pull request to `main` automatically runs these checks via [`.git
 
 ```
 musicadda/
-├── .github/workflows/         GitHub Actions CI (server tests + client lint/build)
+├── .github/workflows/         GitHub Actions CI (server tests, client lint/build, Playwright E2E)
+├── e2e/                       Playwright 2-browser E2E sync tests
 ├── server/                    Express + Socket.io backend
 │   ├── src/
 │   │   ├── config/db.js       MongoDB connection (optional)
-│   │   ├── models/Room.js     Mongoose schema (queue, history, chat, playback, pomodoro)
-│   │   ├── routes/            REST: rooms, notes (GridFS PDFs), YouTube search/playlist
+│   │   ├── models/Room.js     Mongoose schema (queue, history, chat, playback, pomodoro, autoDj)
+│   │   ├── routes/            REST: rooms, notes (GridFS PDFs), YouTube, GIPHY proxy
 │   │   ├── sockets/           All real-time event handlers + rate limiting
 │   │   ├── utils/
-│   │   │   ├── roomManager.js In-memory room state — the real-time source of truth
-│   │   │   ├── youtube.js     URL/playlist parsing, oEmbed, Data API v3 + yt-search
+│   │   │   ├── roomManager.js In-memory room state + 2-min MongoDB/GridFS TTL cleanup
+│   │   │   ├── youtube.js     URL/playlist parsing, oEmbed, Data API v3, genre recs + yt-search
 │   │   │   ├── rateLimiter.js Sliding-window per-socket rate limiter
 │   │   │   ├── sanitize.js    Input & NoSQL operator sanitization
 │   │   │   └── envValidator.js Startup environment validation
@@ -102,9 +111,9 @@ musicadda/
 └── client/                    React (Vite) frontend
     └── src/
         ├── pages/             Home, Room, NotFound
-        ├── components/        Player, chat, queue, reactions, history, Pomodoro, notes
-        ├── hooks/useRoomSocket.js   Owns the socket connection + room state
-        └── lib/               socket client, identity, YouTube parsing, ambientAudio
+        ├── components/        Player, chat/stickers/GIFs, queue, recommendations, Pomodoro, notes
+        ├── hooks/             useRoomSocket (NTP clock-sync), useTheme, useWakeLock, useMediaSession
+        └── lib/               socket client, identity, YouTube parsing, stickers, ambientAudio
 ```
 
 ---
