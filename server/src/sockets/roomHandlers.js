@@ -343,7 +343,7 @@ export function registerRoomHandlers(io, socket) {
   ]);
   const STICKER_DATA_URL_RE =
     /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
-  const MAX_STICKER_DATA_URL_LEN = 32_000;
+  const MAX_STICKER_DATA_URL_LEN = 180_000;
 
   function isValidExternalGifUrl(rawUrl) {
     if (typeof rawUrl !== "string") return false;
@@ -618,19 +618,24 @@ export function registerRoomHandlers(io, socket) {
   });
 
   // -----------------------------------------------------------------------
-  // DISCONNECT
+  // LEAVE ROOM (client-side navigation back to home) & DISCONNECT
   // -----------------------------------------------------------------------
-  socket.on("disconnect", () => {
+  function handleLeave() {
     try {
       const { roomId, clientId } = socket.data;
       if (!roomId || !clientId) return;
 
+      socket.leave(roomId);
+      socket.data.roomId = null;
       disconnectSocket(roomId, clientId, socket.id);
       broadcastState(io, roomId);
     } catch (err) {
-      log.error("disconnect error:", err.message);
+      log.error("leave/disconnect error:", err.message);
     }
-  });
+  }
+
+  socket.on("leave-room", handleLeave);
+  socket.on("disconnect", handleLeave);
 }
 
 // ---------------------------------------------------------------------------

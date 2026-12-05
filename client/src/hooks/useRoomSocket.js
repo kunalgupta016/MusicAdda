@@ -73,15 +73,25 @@ export function useRoomSocket(roomId, name) {
       }
     }
 
+    function handleVisibilitySync() {
+      if (!document.hidden && !cancelled) {
+        if (!socket.connected) socket.connect();
+        else join();
+      }
+    }
+
     socket.on("connect", join);
     socket.on("sync-state", onSyncState);
     socket.on("chat-message", onChatMessage);
+    document.addEventListener("visibilitychange", handleVisibilitySync);
 
     if (socket.connected) join();
 
     return () => {
       cancelled = true;
       clearInterval(pingInterval);
+      document.removeEventListener("visibilitychange", handleVisibilitySync);
+      if (socket.connected) socket.emit("leave-room");
       socket.off("connect", join);
       socket.off("sync-state", onSyncState);
       socket.off("chat-message", onChatMessage);
