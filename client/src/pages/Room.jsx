@@ -84,6 +84,14 @@ function RoomView({ roomId, name }) {
   // one click on the mute button is enough to unlock sound for the rest of
   // the session, since that click itself counts as the required gesture.
   const [muted, setMuted] = useState(true);
+  const [volume, setVolume] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem("musicadda_yt_volume"));
+      return Number.isFinite(saved) && saved >= 0 && saved <= 100 ? saved : 80;
+    } catch {
+      return 80;
+    }
+  });
   const loadedTrackIdRef = useRef(null);
   const [copied, setCopied] = useState(false);
   const [audioOnly, setAudioOnly] = useState(() => {
@@ -120,8 +128,10 @@ function RoomView({ roomId, name }) {
 
   const handlePlayerReady = useCallback((player) => {
     playerRef.current = player;
+    player.setVolume?.(volume);
     player.mute();
     setPlayerReady(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // YouTube error codes: 101/150 mean the video's owner disabled embedding —
@@ -294,9 +304,31 @@ function RoomView({ roomId, name }) {
     if (!player) return;
     if (muted) {
       player.unMute();
+      player.setVolume?.(volume > 0 ? volume : 50);
+      if (volume === 0) setVolume(50);
       setMuted(false);
     } else {
       player.mute();
+      setMuted(true);
+    }
+  }
+
+  function handleVolumeChange(nextVol) {
+    const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+    setVolume(clamped);
+    try {
+      localStorage.setItem("musicadda_yt_volume", String(clamped));
+    } catch {
+      // Ignore storage errors
+    }
+    const player = playerRef.current;
+    if (!player) return;
+    player.setVolume?.(clamped);
+    if (clamped > 0 && muted) {
+      player.unMute?.();
+      setMuted(false);
+    } else if (clamped === 0 && !muted) {
+      player.mute?.();
       setMuted(true);
     }
   }
@@ -440,6 +472,7 @@ function RoomView({ roomId, name }) {
             duration={duration}
             isHost={isHost}
             muted={muted}
+            volume={volume}
             onPlay={handleHostPlay}
             onPause={handleHostPause}
             onSeekCommit={(value) => {
@@ -449,6 +482,7 @@ function RoomView({ roomId, name }) {
             onSeekBy={handleSeekBy}
             onNext={actions.nextSong}
             onToggleMute={handleToggleMute}
+            onVolumeChange={handleVolumeChange}
             onIncrementRepeat={actions.incrementRepeat}
           />
 

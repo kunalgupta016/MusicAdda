@@ -7,7 +7,7 @@ function formatTime(seconds) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-export default function NowPlayingBar({ currentTrack, playbackState, duration, isHost, muted, onPlay, onPause, onSeekCommit, onSeekBy, onNext, onToggleMute, onIncrementRepeat }) {
+export default function NowPlayingBar({ currentTrack, playbackState, duration, isHost, muted, volume = 80, onPlay, onPause, onSeekCommit, onSeekBy, onNext, onToggleMute, onVolumeChange, onIncrementRepeat }) {
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -96,13 +96,30 @@ export default function NowPlayingBar({ currentTrack, playbackState, duration, i
               {isPlaying ? "▶ playing" : "⏸ paused"} · synced
             </span>
           )}
-          <button
-            onClick={onToggleMute}
-            title={muted ? "Unmute (just for you)" : "Mute (just for you)"}
-            className="tapri-btn rounded-full bg-tapri-cream px-3 py-2 text-sm text-tapri-brown hover:bg-tapri-mustard/30"
-          >
-            {muted ? "🔇" : "🔊"}
-          </button>
+          <div className="flex items-center gap-1.5 rounded-full bg-tapri-cream px-2.5 py-1.5">
+            <button
+              type="button"
+              onClick={onToggleMute}
+              title={muted ? "Unmute (just for you)" : "Mute (just for you)"}
+              className="text-sm leading-none text-tapri-brown hover:opacity-80"
+            >
+              {muted || volume === 0 ? "🔇" : volume < 40 ? "🔉" : "🔊"}
+            </button>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={muted ? 0 : volume}
+              onChange={(e) => onVolumeChange?.(Number(e.target.value))}
+              aria-label="Video volume"
+              title={`Volume: ${muted ? 0 : volume}%`}
+              className="h-1.5 w-16 cursor-pointer accent-tapri-terracotta sm:w-20"
+            />
+            <span className="w-7 text-right text-[11px] font-semibold tabular-nums text-tapri-brown-light">
+              {muted ? 0 : volume}%
+            </span>
+          </div>
         </div>
       </div>
 
