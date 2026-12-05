@@ -215,3 +215,55 @@ export async function fetchPlaylistTracks(playlistId, limit = 50) {
   setCached(cacheKey, tracks);
   return tracks;
 }
+
+function cleanRecommendationQuery(rawTitle) {
+  if (typeof rawTitle !== "string") return "";
+  return rawTitle
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, " ")
+    .replace(/\b(official|video|audio|lyrics|hd|4k|full song|mv)\b/gi, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 70);
+}
+
+export async function fetchRecommendedVideos(videoId, title = "") {
+  if (!VIDEO_ID_REGEX.test(videoId)) return [];
+
+  const cacheKey = `rec:${videoId}`;
+  const cached = getCached(cacheKey);
+  if (cached) return cached;
+
+  let query = cleanRecommendationQuery(title);
+  const apiKey = process.env.YOUTUBE_API_KEY;
+
+  if (!query && apiKey) {
+    try {
+      const metaRes = await fetch(
+        `https://www.googleapis.com/youtube/v3/videos?part=snippet&id=${encodeURIComponent(
+          videoId
+        )}&key=${encodeURIComponent(apiKey)}`
+      );
+      if (metaRes.ok) {
+        const metaData = await metaRes.json();
+        const snippet = metaData.items?.[0]?.snippet;
+        query = cleanRecommendationQuery(snippet?.title || snippet?.channelTitle || "");
+      }
+    } catch {
+      // Fallback below
+    }
+  }
+
+  if (!query) {
+    const meta = await fetchYoutubeMeta(videoId);
+    query = cleanRecommendationQuery(meta.title);
+  }
+  if (!query || query === "Untitled") return [];
+
+  const searchResults = await searchYouTube(query);
+  const recommendations = searchResults
+    .filter((item) => item.videoId !== videoId)
+    .slice(0, 6);
+
+  setCached(cacheKey, recommendations);
+  return recommendations;
+}
