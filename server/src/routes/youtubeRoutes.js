@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import {
   searchYouTube,
   fetchPlaylistTracks,
+  fetchRecommendedVideos,
   isValidPlaylistId,
 } from "../utils/youtube.js";
 import { createLogger } from "../utils/logger.js";
@@ -24,6 +25,14 @@ const playlistLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: "Too many playlist imports. Try again in a minute." },
+});
+
+const recommendLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: "Too many recommendation requests." },
 });
 
 router.get("/search", searchLimiter, async (req, res) => {
@@ -62,6 +71,23 @@ router.get("/playlist", playlistLimiter, async (req, res) => {
     res
       .status(500)
       .json({ error: "Failed to load playlist. Please try again." });
+  }
+});
+
+router.get("/recommendations", recommendLimiter, async (req, res) => {
+  const videoId = typeof req.query.videoId === "string" ? req.query.videoId.trim() : "";
+  const title = typeof req.query.title === "string" ? req.query.title.trim().slice(0, 120) : "";
+
+  if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+    return res.status(400).json({ error: "Invalid videoId." });
+  }
+
+  try {
+    const results = await fetchRecommendedVideos(videoId, title);
+    res.json({ results });
+  } catch (err) {
+    log.error(`Recommendations failed for "${videoId}": ${err.message}`);
+    res.status(500).json({ error: "Failed to fetch recommendations." });
   }
 });
 

@@ -16,6 +16,7 @@ import ChatPanel from "../components/ChatPanel";
 import HistoryPanel from "../components/HistoryPanel";
 import NotesPanel from "../components/NotesPanel";
 import PomodoroTimer from "../components/PomodoroTimer";
+import RecommendedVideos from "../components/RecommendedVideos";
 
 function NameGate({ onSubmit }) {
   const [name, setName] = useState(getSavedName());
@@ -535,6 +536,12 @@ function RoomView({ roomId, name }) {
               onIncrementRepeat={actions.incrementRepeat}
             />
           </div>
+
+          <RecommendedVideos
+            currentTrack={state.currentTrack}
+            queue={state.queue}
+            onAdd={actions.addToQueue}
+          />
         </section>
 
         <aside className="min-w-0 space-y-6">

@@ -3,6 +3,45 @@ import { STICKERS, STICKER_MAP } from "../lib/stickers";
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:4000";
 
+function isGifUrl(raw) {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    const isKnownGifHost =
+      host === "giphy.com" ||
+      host.endsWith(".giphy.com") ||
+      host === "tenor.com" ||
+      host.endsWith(".tenor.com") ||
+      host === "imgur.com" ||
+      host.endsWith(".imgur.com") ||
+      host.endsWith(".discordapp.net") ||
+      host.endsWith(".discordapp.com") ||
+      host.endsWith(".redd.it");
+    return isKnownGifHost || /\.(gif|webp)$/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function extractImgSrcFromHtml(html) {
+  if (typeof html !== "string" || !html) return null;
+  const match = html.match(/<img[^>]+src=["'](https:\/\/[^"']+)["']/i);
+  return match ? match[1] : null;
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Read failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
 async function compressPastedSticker(file) {
   const bitmap = await createImageBitmap(file);
   const sizes = [128, 96];
@@ -119,6 +158,29 @@ export default function ChatPanel({
   }
 
   async function handlePaste(e) {
+    const html = e.clipboardData?.getData("text/html") || "";
+    const plain = e.clipboardData?.getData("text/plain")?.trim() || "";
+
+    // 1. Direct GIF URL pasted as plain text (e.g. Tenor, GIPHY, Discord, .gif)
+    if (isGifUrl(plain)) {
+      e.preventDefault();
+      setPasteError(null);
+      const res = await onSendGif?.(plain, "GIF");
+      if (res && !res.ok) setPasteError(res.error || "Couldn't send pasted GIF.");
+      return;
+    }
+
+    // 2. HTML <img> copied from browser ("Copy image" on a GIF in Tenor/GIPHY/Google)
+    const htmlSrc = extractImgSrcFromHtml(html);
+    if (htmlSrc && isGifUrl(htmlSrc)) {
+      e.preventDefault();
+      setPasteError(null);
+      const res = await onSendGif?.(htmlSrc, "GIF");
+      if (res && !res.ok) setPasteError(res.error || "Couldn't send pasted GIF.");
+      return;
+    }
+
+    // 3. Binary image/GIF from clipboard (WhatsApp Web stickers, local screenshots)
     const items = Array.from(e.clipboardData?.items || []);
     const imageItem = items.find((item) => item.type.startsWith("image/"));
     if (!imageItem) return;
@@ -129,9 +191,19 @@ export default function ChatPanel({
     if (!file) return;
 
     try {
+      // Preserve animation for small raw GIF files (<= 22 KB)
+      if (file.type === "image/gif" && file.size <= 22_000) {
+        const rawDataUrl = await readFileAsDataUrl(file);
+        if (rawDataUrl.length <= 30_000) {
+          const res = await onSendPastedSticker?.(rawDataUrl);
+          if (res && !res.ok) setPasteError(res.error || "Couldn't send pasted GIF.");
+          return;
+        }
+      }
+
       const dataUrl = await compressPastedSticker(file);
       if (!dataUrl) {
-        setPasteError("Sticker image is too large to send.");
+        setPasteError("Sticker/GIF image is too large. Try pasting its link instead.");
         return;
       }
       const res = await onSendPastedSticker?.(dataUrl);
@@ -139,7 +211,7 @@ export default function ChatPanel({
         setPasteError(res.error || "Couldn't send pasted sticker.");
       }
     } catch {
-      setPasteError("Couldn't read pasted sticker.");
+      setPasteError("Couldn't read pasted sticker or GIF.");
     }
   }
 
@@ -318,7 +390,7 @@ export default function ChatPanel({
             if (pasteError) setPasteError(null);
           }}
           onPaste={handlePaste}
-          placeholder="Message or paste sticker…"
+          placeholder="Message or paste sticker / GIF…"
           maxLength={500}
           className="min-w-0 flex-1 rounded-lg bg-tapri-cream px-2 py-1.5 text-sm text-tapri-brown placeholder-tapri-brown-light/60 focus:outline-none"
         />
