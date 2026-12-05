@@ -85,6 +85,8 @@ const RoomSchema = new mongoose.Schema({
   roomType: { type: String, enum: ["music", "study"], default: "music" },
   isPublic: { type: Boolean, default: false },
   roomName: { type: String, default: "" },
+  passcode: { type: String, default: "" },
+  autoDj: { type: Boolean, default: false },
   hostClientIds: { type: [String], default: [] },
   queue: { type: [QueueItemSchema], default: [] },
   currentTrack: { type: QueueItemSchema, default: null },

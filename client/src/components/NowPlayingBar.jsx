@@ -7,7 +7,7 @@ function formatTime(seconds) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-export default function NowPlayingBar({ currentTrack, playbackState, duration, isHost, muted, volume = 80, clockOffsetMs = 0, onPlay, onPause, onSeekCommit, onSeekBy, onNext, onToggleMute, onStepVolume, onIncrementRepeat }) {
+export default function NowPlayingBar({ currentTrack, playbackState, duration, isHost, muted, volume = 80, clockOffsetMs = 0, autoDj = false, onToggleAutoDj, onPlay, onPause, onSeekCommit, onSeekBy, onNext, onToggleMute, onStepVolume, onIncrementRepeat }) {
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -34,7 +34,30 @@ export default function NowPlayingBar({ currentTrack, playbackState, duration, i
 
   return (
     <div className="chalkboard rounded-xl p-4">
-      <p className="font-chalk mb-2 text-xs tracking-wide text-tapri-mustard">✷ Now Playing ✷</p>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="font-chalk text-xs tracking-wide text-tapri-mustard">✷ Now Playing ✷</p>
+        {isHost ? (
+          <button
+            type="button"
+            onClick={onToggleAutoDj}
+            aria-pressed={autoDj}
+            title="Automatically queue & play recommended songs when the queue ends"
+            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+              autoDj
+                ? "border-tapri-mustard bg-tapri-mustard text-tapri-brown"
+                : "border-tapri-chalk/25 text-tapri-chalk/70 hover:border-tapri-mustard/60"
+            }`}
+          >
+            📻 Auto-DJ {autoDj ? "ON" : "OFF"}
+          </button>
+        ) : (
+          autoDj && (
+            <span className="rounded-full border border-tapri-mustard/50 px-2.5 py-0.5 text-[11px] font-semibold text-tapri-mustard">
+              📻 Auto-DJ ON
+            </span>
+          )
+        )}
+      </div>
       <div className="flex flex-wrap items-center gap-4">
         <img
           src={currentTrack.thumbnail}

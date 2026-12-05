@@ -2,15 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import Seo from "../components/Seo";
 import { getSiteUrl } from "../lib/site";
+import { useTheme } from "../hooks/useTheme";
 
 const SERVER_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:4000";
 
 export default function Home() {
   const navigate = useNavigate();
   const siteUrl = getSiteUrl();
+  const { theme, toggleTheme } = useTheme();
   const [mode, setMode] = useState("music"); // "music" | "study"
   const [roomName, setRoomName] = useState("");
   const [isPublic, setIsPublic] = useState(false);
+  const [passcode, setPasscode] = useState("");
   const [joinCode, setJoinCode] = useState("");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState(null);
@@ -49,6 +52,7 @@ export default function Home() {
           roomType: mode,
           isPublic,
           roomName: roomName.trim(),
+          passcode: !isPublic ? passcode.trim() : "",
         }),
       });
       if (!res.ok) throw new Error("Failed to create room");
@@ -91,6 +95,16 @@ export default function Home() {
           ],
         }}
       />
+      <div className="mb-2 flex w-full max-w-md justify-end">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          className="tapri-btn rounded-full bg-tapri-paper px-3 py-1 font-heading text-xs font-semibold text-tapri-brown hover:bg-tapri-mustard/30"
+        >
+          {theme === "dark" ? "☀️ Light Mode" : "🌙 Lo-Fi Dark"}
+        </button>
+      </div>
+
       <div className="bunting mb-4 w-full max-w-md">
         {Array.from({ length: 15 }).map((_, i) => (
           <span key={i} />
@@ -180,6 +194,17 @@ export default function Home() {
               </button>
             </div>
           </div>
+
+          {!isPublic && (
+            <input
+              type="password"
+              value={passcode}
+              onChange={(e) => setPasscode(e.target.value.replace(/[^a-zA-Z0-9]/g, ""))}
+              maxLength={8}
+              placeholder="Optional room PIN (4-8 chars)"
+              className="board-frame-sm w-full rounded-lg bg-tapri-cream px-3 py-2 text-center text-sm text-tapri-brown placeholder-tapri-brown-light/60 focus:outline-none"
+            />
+          )}
         </div>
 
         <button

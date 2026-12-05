@@ -1,4 +1,4 @@
-export default function UserList({ users, clientId, isHost, onMakeHost }) {
+export default function UserList({ users, clientId, isHost, onMakeHost, onKickUser }) {
   return (
     <ul className="space-y-2">
       {users.map((user) => (
@@ -19,12 +19,25 @@ export default function UserList({ users, clientId, isHost, onMakeHost }) {
             </span>
           )}
           {isHost && !user.isHost && (
-            <button
-              onClick={() => onMakeHost(user.clientId)}
-              className="tapri-btn flex-shrink-0 rounded-full bg-tapri-cream px-2 py-0.5 text-xs text-tapri-brown hover:bg-tapri-mustard/40"
-            >
-              Make host
-            </button>
+            <div className="flex flex-shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onMakeHost(user.clientId)}
+                className="tapri-btn rounded-full bg-tapri-cream px-2 py-0.5 text-xs text-tapri-brown hover:bg-tapri-mustard/40"
+              >
+                Make host
+              </button>
+              {onKickUser && (
+                <button
+                  type="button"
+                  onClick={() => onKickUser(user.clientId)}
+                  title={`Remove ${user.name} from room`}
+                  className="tapri-btn rounded-full bg-tapri-red/15 px-2 py-0.5 text-xs font-semibold text-tapri-red hover:bg-tapri-red/25"
+                >
+                  Kick
+                </button>
+              )}
+            </div>
           )}
         </li>
       ))}
