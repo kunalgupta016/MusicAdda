@@ -73,7 +73,11 @@ export default function Room() {
 }
 
 function RoomView({ roomId, name }) {
-  const { clientId, state, status, error, isHost, chatMessages, actions } = useRoomSocket(roomId, name);
+  const { clientId, state, status, error, isHost, chatMessages, clockOffsetMs, actions } = useRoomSocket(roomId, name);
+  const clockOffsetRef = useRef(clockOffsetMs);
+  useEffect(() => {
+    clockOffsetRef.current = clockOffsetMs;
+  }, [clockOffsetMs]);
 
   const playerRef = useRef(null);
   const [duration, setDuration] = useState(0);
@@ -222,7 +226,10 @@ function RoomView({ roomId, name }) {
     loadedTrackIdRef.current = track.trackId;
 
     const { isPlaying, timestamp, updatedAt } = state.playbackState;
-    const startSeconds = isPlaying ? timestamp + (Date.now() - updatedAt) / 1000 : timestamp;
+    const rawStart = isPlaying
+      ? timestamp + Math.max(0, Date.now() + clockOffsetRef.current - updatedAt) / 1000
+      : timestamp;
+    const startSeconds = rawStart < 1 ? 0 : rawStart;
 
     if (isPlaying) {
       player.loadVideoById({ videoId: track.trackId, startSeconds });
@@ -232,14 +239,16 @@ function RoomView({ roomId, name }) {
   }, [state?.currentTrack?.trackId, playerReady, reloadTick]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Sync playback state across all listeners — including co-hosts and same-user
-  // tabs — while ignoring echoes of our own just-triggered local action.
+  // tabs — using server-calibrated clock offset and ignoring buffering states.
   useEffect(() => {
     const player = playerRef.current;
     if (!player || !state?.currentTrack || !player.seekTo) return;
     if (Date.now() - lastLocalActionAtRef.current < 800) return;
 
     const { isPlaying, timestamp, updatedAt } = state.playbackState;
-    const expected = isPlaying ? timestamp + (Date.now() - updatedAt) / 1000 : timestamp;
+    const expected = isPlaying
+      ? timestamp + Math.max(0, Date.now() + clockOffsetRef.current - updatedAt) / 1000
+      : timestamp;
     const current = player.getCurrentTime?.() ?? expected;
     const drift = Math.abs(current - expected);
     const ytState = player.getPlayerState?.();
@@ -248,7 +257,9 @@ function RoomView({ roomId, name }) {
     markRemoteSync();
 
     if (isPlaying) {
-      if (drift > 1.5) player.seekTo(expected, true);
+      if (drift > 2.5 && (!YT || ytState !== YT.PlayerState.BUFFERING)) {
+        player.seekTo(expected, true);
+      }
       if (!YT || (ytState !== YT.PlayerState.PLAYING && ytState !== YT.PlayerState.BUFFERING)) {
         player.playVideo();
       }
@@ -257,7 +268,7 @@ function RoomView({ roomId, name }) {
       if (!YT || ytState !== YT.PlayerState.PAUSED) {
         player.pauseVideo();
       }
-      if (drift > 1.5) {
+      if (drift > 2.5) {
         player.seekTo(expected, true);
         player.pauseVideo();
       }
@@ -265,19 +276,27 @@ function RoomView({ roomId, name }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playerReady, state?.playbackState?.isPlaying, state?.playbackState?.timestamp, state?.playbackState?.updatedAt]);
 
-  // Periodic drift correction for followers while a track is playing.
+  // Periodic drift correction for followers while actively playing (skip while buffering).
   useEffect(() => {
     if (isHost || !state?.playbackState?.isPlaying) return;
     const id = setInterval(() => {
       const player = playerRef.current;
       if (!player || !player.getCurrentTime) return;
+      const YT = window.YT;
+      const ytState = player.getPlayerState?.();
+      if (YT && (ytState === YT.PlayerState.BUFFERING || ytState === YT.PlayerState.UNSTARTED)) {
+        return;
+      }
       const { timestamp, updatedAt } = state.playbackState;
-      const expected = timestamp + (Date.now() - updatedAt) / 1000;
+      const expected = timestamp + Math.max(0, Date.now() + clockOffsetRef.current - updatedAt) / 1000;
       const drift = Math.abs(player.getCurrentTime() - expected);
-      if (drift > 1.5) player.seekTo(expected, true);
-    }, 4000);
+      if (drift > 2.5) {
+        markRemoteSync();
+        player.seekTo(expected, true);
+      }
+    }, 5000);
     return () => clearInterval(id);
-  }, [isHost, state?.playbackState]);
+  }, [isHost, state?.playbackState, markRemoteSync]);
 
   function handleCopyLink() {
     navigator.clipboard.writeText(window.location.href);
@@ -313,8 +332,9 @@ function RoomView({ roomId, name }) {
     }
   }
 
-  function handleVolumeChange(nextVol) {
-    const clamped = Math.max(0, Math.min(100, Math.round(nextVol)));
+  function handleStepVolume(delta) {
+    const base = muted ? 0 : volume;
+    const clamped = Math.max(0, Math.min(100, Math.round(base + delta)));
     setVolume(clamped);
     try {
       localStorage.setItem("musicadda_yt_volume", String(clamped));
@@ -473,6 +493,7 @@ function RoomView({ roomId, name }) {
             isHost={isHost}
             muted={muted}
             volume={volume}
+            clockOffsetMs={clockOffsetMs}
             onPlay={handleHostPlay}
             onPause={handleHostPause}
             onSeekCommit={(value) => {
@@ -482,7 +503,7 @@ function RoomView({ roomId, name }) {
             onSeekBy={handleSeekBy}
             onNext={actions.nextSong}
             onToggleMute={handleToggleMute}
-            onVolumeChange={handleVolumeChange}
+            onStepVolume={handleStepVolume}
             onIncrementRepeat={actions.incrementRepeat}
           />
 
@@ -544,7 +565,13 @@ function RoomView({ roomId, name }) {
             <h2 className="mb-2 font-heading text-sm font-semibold uppercase tracking-wide text-tapri-brown-light">
               Adda Chat
             </h2>
-            <ChatPanel messages={chatMessages} clientId={clientId} onSend={actions.sendMessage} />
+            <ChatPanel
+              messages={chatMessages}
+              clientId={clientId}
+              onSend={actions.sendMessage}
+              onSendSticker={actions.sendSticker}
+              onSendPastedSticker={actions.sendPastedSticker}
+            />
           </div>
 
           <div>

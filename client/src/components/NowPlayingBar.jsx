@@ -7,7 +7,7 @@ function formatTime(seconds) {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-export default function NowPlayingBar({ currentTrack, playbackState, duration, isHost, muted, volume = 80, onPlay, onPause, onSeekCommit, onSeekBy, onNext, onToggleMute, onVolumeChange, onIncrementRepeat }) {
+export default function NowPlayingBar({ currentTrack, playbackState, duration, isHost, muted, volume = 80, clockOffsetMs = 0, onPlay, onPause, onSeekCommit, onSeekBy, onNext, onToggleMute, onStepVolume, onIncrementRepeat }) {
   const [now, setNow] = useState(Date.now());
 
   useEffect(() => {
@@ -29,7 +29,7 @@ export default function NowPlayingBar({ currentTrack, playbackState, duration, i
   }
 
   const { isPlaying, timestamp, updatedAt } = playbackState;
-  const elapsed = isPlaying ? timestamp + (now - updatedAt) / 1000 : timestamp;
+  const elapsed = isPlaying ? timestamp + Math.max(0, now + clockOffsetMs - updatedAt) / 1000 : timestamp;
   const displayValue = scrubValue ?? Math.min(elapsed, duration || elapsed);
 
   return (
@@ -96,29 +96,38 @@ export default function NowPlayingBar({ currentTrack, playbackState, duration, i
               {isPlaying ? "▶ playing" : "⏸ paused"} · synced
             </span>
           )}
-          <div className="flex items-center gap-1.5 rounded-full bg-tapri-cream px-2.5 py-1.5">
+          <div className="flex items-center gap-1 rounded-full bg-tapri-cream px-1.5 py-1">
+            <button
+              type="button"
+              onClick={() => onStepVolume?.(-5)}
+              disabled={muted ? false : volume <= 0}
+              title="Decrease volume by 5%"
+              aria-label="Decrease volume by 5%"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-tapri-brown hover:bg-tapri-mustard/40 disabled:opacity-40"
+            >
+              −
+            </button>
             <button
               type="button"
               onClick={onToggleMute}
               title={muted ? "Unmute (just for you)" : "Mute (just for you)"}
-              className="text-sm leading-none text-tapri-brown hover:opacity-80"
+              className="flex items-center gap-1 px-1 text-sm leading-none text-tapri-brown hover:opacity-80"
             >
-              {muted || volume === 0 ? "🔇" : volume < 40 ? "🔉" : "🔊"}
+              <span>{muted || volume === 0 ? "🔇" : volume < 40 ? "🔉" : "🔊"}</span>
+              <span className="w-8 text-center text-[11px] font-semibold tabular-nums text-tapri-brown-light">
+                {muted ? 0 : volume}%
+              </span>
             </button>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={muted ? 0 : volume}
-              onChange={(e) => onVolumeChange?.(Number(e.target.value))}
-              aria-label="Video volume"
-              title={`Volume: ${muted ? 0 : volume}%`}
-              className="h-1.5 w-16 cursor-pointer accent-tapri-terracotta sm:w-20"
-            />
-            <span className="w-7 text-right text-[11px] font-semibold tabular-nums text-tapri-brown-light">
-              {muted ? 0 : volume}%
-            </span>
+            <button
+              type="button"
+              onClick={() => onStepVolume?.(5)}
+              disabled={!muted && volume >= 100}
+              title="Increase volume by 5%"
+              aria-label="Increase volume by 5%"
+              className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-tapri-brown hover:bg-tapri-mustard/40 disabled:opacity-40"
+            >
+              +
+            </button>
           </div>
         </div>
       </div>
