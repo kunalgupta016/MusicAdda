@@ -344,7 +344,31 @@ export function registerRoomHandlers(io, socket) {
   const STICKER_DATA_URL_RE =
     /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
   const MAX_STICKER_DATA_URL_LEN = 32_000;
-  const GIPHY_URL_RE = /^https:\/\/([a-z0-9-]+\.)?giphy\.com\/[^\s]+$/i;
+
+  function isValidExternalGifUrl(rawUrl) {
+    if (typeof rawUrl !== "string") return false;
+    const trimmed = rawUrl.trim();
+    if (!trimmed || trimmed.length > 500) return false;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol !== "https:") return false;
+      const host = parsed.hostname.toLowerCase();
+      const isKnownGifHost =
+        host === "giphy.com" ||
+        host.endsWith(".giphy.com") ||
+        host === "tenor.com" ||
+        host.endsWith(".tenor.com") ||
+        host === "imgur.com" ||
+        host.endsWith(".imgur.com") ||
+        host.endsWith(".discordapp.net") ||
+        host.endsWith(".discordapp.com") ||
+        host.endsWith(".redd.it");
+      const hasImageExt = /\.(gif|webp)(\?.*)?$/i.test(parsed.pathname + parsed.search);
+      return isKnownGifHost || hasImageExt;
+    } catch {
+      return false;
+    }
+  }
 
   socket.on("chat-message", (payload, ack) => {
     try {
@@ -393,8 +417,8 @@ export function registerRoomHandlers(io, socket) {
 
       if (payload?.type === "gif") {
         const gifUrl = typeof payload?.gifUrl === "string" ? payload.gifUrl.trim() : "";
-        if (!gifUrl || gifUrl.length > 500 || !GIPHY_URL_RE.test(gifUrl)) {
-          return ack?.({ ok: false, error: "Invalid GIPHY URL" });
+        if (!isValidExternalGifUrl(gifUrl)) {
+          return ack?.({ ok: false, error: "Invalid GIF URL (must be https)" });
         }
         const alt = validateText(payload?.title || "GIF") || "GIF";
         const message = sendMessage(roomId, clientId, name, alt, {
