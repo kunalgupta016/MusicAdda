@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { STICKERS, STICKER_MAP } from "../lib/stickers";
+
+const SERVER_URL = import.meta.env.VITE_SERVER_URL || "http://localhost:4000";
 
 async function compressPastedSticker(file) {
   const bitmap = await createImageBitmap(file);
@@ -29,9 +31,21 @@ async function compressPastedSticker(file) {
   return null;
 }
 
-export default function ChatPanel({ messages, clientId, onSend, onSendSticker, onSendPastedSticker }) {
+export default function ChatPanel({
+  messages,
+  clientId,
+  onSend,
+  onSendSticker,
+  onSendPastedSticker,
+  onSendGif,
+}) {
   const [text, setText] = useState("");
   const [showStickers, setShowStickers] = useState(false);
+  const [pickerTab, setPickerTab] = useState("tapri"); // tapri | gifs | stickers
+  const [giphyQuery, setGiphyQuery] = useState("");
+  const [giphyResults, setGiphyResults] = useState([]);
+  const [giphyLoading, setGiphyLoading] = useState(false);
+  const [giphyError, setGiphyError] = useState(null);
   const [pasteError, setPasteError] = useState(null);
   const listRef = useRef(null);
   const pickerRef = useRef(null);
@@ -57,6 +71,45 @@ export default function ChatPanel({ messages, clientId, onSend, onSendSticker, o
     if (!trimmed) return;
     onSend(trimmed);
     setText("");
+  }
+
+  const fetchGiphy = useCallback(async (tab, query) => {
+    if (tab !== "gifs" && tab !== "stickers") return;
+    setGiphyLoading(true);
+    setGiphyError(null);
+    try {
+      const params = new URLSearchParams({
+        type: tab,
+        ...(query.trim() ? { q: query.trim() } : {}),
+      });
+      const res = await fetch(`${SERVER_URL}/api/giphy/search?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) {
+        setGiphyError(data?.error || "Failed to load GIPHY");
+        setGiphyResults([]);
+        return;
+      }
+      setGiphyResults(data.results || []);
+    } catch {
+      setGiphyError("Failed to load GIPHY");
+      setGiphyResults([]);
+    } finally {
+      setGiphyLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!showStickers || pickerTab === "tapri") return;
+    const timer = setTimeout(() => {
+      fetchGiphy(pickerTab, giphyQuery);
+    }, giphyQuery ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [showStickers, pickerTab, giphyQuery, fetchGiphy]);
+
+  function handlePickGif(item) {
+    setPasteError(null);
+    onSendGif?.(item.url, item.title);
+    setShowStickers(false);
   }
 
   function handlePickSticker(stickerId) {
@@ -100,10 +153,18 @@ export default function ChatPanel({ messages, clientId, onSend, onSendSticker, o
           const isMe = m.clientId === clientId;
           const sticker = m.type === "sticker" ? STICKER_MAP[m.stickerId] : null;
           const isImageSticker = m.type === "image-sticker" && m.stickerDataUrl;
+          const isGif = m.type === "gif" && m.gifUrl;
           return (
             <div key={m.id} className={isMe ? "text-right" : ""}>
               <p className="text-xs text-tapri-brown-light">{isMe ? "You" : m.name}</p>
-              {isImageSticker ? (
+              {isGif ? (
+                <img
+                  src={m.gifUrl}
+                  alt={m.text || "GIF"}
+                  loading="lazy"
+                  className="inline-block max-h-36 max-w-[200px] rounded-xl object-contain"
+                />
+              ) : isImageSticker ? (
                 <img
                   src={m.stickerDataUrl}
                   alt="Sticker"
@@ -136,10 +197,27 @@ export default function ChatPanel({ messages, clientId, onSend, onSendSticker, o
 
       {showStickers && (
         <div className="board-frame-sm absolute bottom-14 left-2 right-2 z-20 rounded-xl bg-tapri-cream p-2.5 shadow-lg">
-          <div className="mb-1.5 flex items-center justify-between">
-            <span className="font-heading text-xs font-semibold uppercase tracking-wide text-tapri-brown-light">
-              Tapri Stickers
-            </span>
+          <div className="mb-2 flex items-center justify-between gap-1">
+            <div className="flex gap-1">
+              {[
+                { id: "tapri", label: "Tapri" },
+                { id: "gifs", label: "GIFs" },
+                { id: "stickers", label: "Stickers" },
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setPickerTab(tab.id)}
+                  className={`rounded-full px-2.5 py-0.5 font-heading text-xs font-semibold ${
+                    pickerTab === tab.id
+                      ? "bg-tapri-terracotta text-tapri-cream"
+                      : "bg-tapri-paper text-tapri-brown-light hover:text-tapri-brown"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
             <button
               type="button"
               onClick={() => setShowStickers(false)}
@@ -148,21 +226,67 @@ export default function ChatPanel({ messages, clientId, onSend, onSendSticker, o
               ✕
             </button>
           </div>
-          <div className="grid grid-cols-4 gap-1.5">
-            {STICKERS.map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => handlePickSticker(s.id)}
-                className={`flex flex-col items-center rounded-lg border px-1.5 py-2 transition-transform hover:scale-105 ${s.bg}`}
-              >
-                <span className="text-2xl leading-none">{s.emoji}</span>
-                <span className="mt-1 truncate text-[10px] font-semibold text-tapri-brown">
-                  {s.label}
-                </span>
-              </button>
-            ))}
-          </div>
+
+          {pickerTab === "tapri" ? (
+            <div className="grid grid-cols-4 gap-1.5">
+              {STICKERS.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => handlePickSticker(s.id)}
+                  className={`flex flex-col items-center rounded-lg border px-1.5 py-2 transition-transform hover:scale-105 ${s.bg}`}
+                >
+                  <span className="text-2xl leading-none">{s.emoji}</span>
+                  <span className="mt-1 truncate text-[10px] font-semibold text-tapri-brown">
+                    {s.label}
+                  </span>
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div>
+              <input
+                type="text"
+                value={giphyQuery}
+                onChange={(e) => setGiphyQuery(e.target.value)}
+                placeholder={`Search GIPHY ${pickerTab}…`}
+                maxLength={80}
+                className="mb-2 w-full rounded-lg border border-tapri-brown/20 bg-tapri-paper px-2.5 py-1 text-xs text-tapri-brown placeholder-tapri-brown-light/60 focus:outline-none"
+              />
+              {giphyLoading ? (
+                <p className="py-6 text-center font-chalk text-xs text-tapri-brown-light">
+                  Loading from GIPHY…
+                </p>
+              ) : giphyError ? (
+                <p className="py-4 text-center text-xs text-tapri-red">{giphyError}</p>
+              ) : giphyResults.length === 0 ? (
+                <p className="py-6 text-center font-chalk text-xs text-tapri-brown-light">
+                  No results found.
+                </p>
+              ) : (
+                <div className="grid max-h-48 grid-cols-3 gap-1.5 overflow-y-auto">
+                  {giphyResults.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handlePickGif(item)}
+                      className="overflow-hidden rounded-lg bg-tapri-paper p-0.5 hover:ring-2 hover:ring-tapri-terracotta"
+                    >
+                      <img
+                        src={item.previewUrl}
+                        alt={item.title}
+                        loading="lazy"
+                        className="h-16 w-full rounded object-cover"
+                      />
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="mt-1 text-right text-[10px] text-tapri-brown-light/70">
+                Powered by GIPHY
+              </p>
+            </div>
+          )}
         </div>
       )}
 

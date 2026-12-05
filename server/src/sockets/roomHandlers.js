@@ -344,6 +344,7 @@ export function registerRoomHandlers(io, socket) {
   const STICKER_DATA_URL_RE =
     /^data:image\/(webp|png|jpeg|gif);base64,[A-Za-z0-9+/=]+$/;
   const MAX_STICKER_DATA_URL_LEN = 32_000;
+  const GIPHY_URL_RE = /^https:\/\/([a-z0-9-]+\.)?giphy\.com\/[^\s]+$/i;
 
   socket.on("chat-message", (payload, ack) => {
     try {
@@ -383,6 +384,22 @@ export function registerRoomHandlers(io, socket) {
         const message = sendMessage(roomId, clientId, name, "[sticker]", {
           type: "image-sticker",
           stickerDataUrl: dataUrl,
+        });
+        if (!message) return ack?.({ ok: false, error: "Room not found" });
+        ack?.({ ok: true });
+        io.to(roomId).emit("chat-message", message);
+        return;
+      }
+
+      if (payload?.type === "gif") {
+        const gifUrl = typeof payload?.gifUrl === "string" ? payload.gifUrl.trim() : "";
+        if (!gifUrl || gifUrl.length > 500 || !GIPHY_URL_RE.test(gifUrl)) {
+          return ack?.({ ok: false, error: "Invalid GIPHY URL" });
+        }
+        const alt = validateText(payload?.title || "GIF") || "GIF";
+        const message = sendMessage(roomId, clientId, name, alt, {
+          type: "gif",
+          gifUrl,
         });
         if (!message) return ack?.({ ok: false, error: "Room not found" });
         ack?.({ ok: true });
